@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_vpn_server`: an update no longer switches a server''s "Advanced" settings from Auto to Manual.** Every write sent `setting_preference = "manual"`, so the first Terraform update of a server created in the UI moved it to Manual, and the plan did not show it. An update now sends it only when it changes what that section holds (`subnet`, `subnet_ipv6`, `dns`, `wan`) or the server''s type, which the UI sets in Manual only; otherwise the controller keeps Auto or Manual as it is. A create still makes a Manual server'
+time: 2026-11-30T22:32:24.018931191+01:00

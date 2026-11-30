@@ -3,10 +3,12 @@ package unifi
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-nettypes/cidrtypes"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	fwlist "github.com/hashicorp/terraform-plugin-framework/list"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -15,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -1707,6 +1710,130 @@ func Test_vpnServerResource_wireguardIPv6(t *testing.T) {
 			t.Errorf("WireguardInterfaceBindingModeIPVersion = %q, want nil", *v)
 		}
 	})
+}
+
+// An update sends setting_preference = "manual" only when it changes what the
+// UI's "Advanced" section holds or the server's type; otherwise the key stays
+// off the wire and a server on Auto stays on Auto.
+func Test_vpnServerUpdateSettingPreference(t *testing.T) {
+	ctx := context.Background()
+	object := func(t *testing.T, attrTypes map[string]attr.Type, v any) types.Object {
+		t.Helper()
+		obj, d := basetypes.NewObjectValueFrom(ctx, attrTypes, v)
+		if d.HasError() {
+			t.Fatalf("building object: %v", d)
+		}
+		return obj
+	}
+	wireguard := func(t *testing.T, port int64) types.Object {
+		return object(t, vpnServerWireguardModel{}.AttributeTypes(), vpnServerWireguardModel{
+			PrivateKey: types.StringValue("WPiBa/Ak1W+8Sp8L5yvbyhHeRO2o5kJvihq2VtJ+kFg="),
+			Port:       types.Int64Value(port),
+			IPVersion:  types.StringValue("v4"),
+		})
+	}
+	wan := func(t *testing.T, ip, iface string) types.Object {
+		return object(t, vpnServerWANModel{}.AttributeTypes(), vpnServerWANModel{
+			IP:        types.StringValue(ip),
+			Interface: types.StringValue(iface),
+		})
+	}
+	dns := func(t *testing.T, servers ...string) types.Object {
+		list := types.ListNull(types.StringType)
+		if len(servers) > 0 {
+			var d diag.Diagnostics
+			list, d = types.ListValueFrom(ctx, types.StringType, servers)
+			if d.HasError() {
+				t.Fatalf("building list: %v", d)
+			}
+		}
+		return object(t, vpnServerDNSModel{}.AttributeTypes(), vpnServerDNSModel{
+			Enabled: types.BoolValue(len(servers) > 0),
+			Servers: list,
+		})
+	}
+	server := func(t *testing.T) vpnServerResourceModel {
+		return vpnServerResourceModel{
+			ID:         types.StringValue("net-1"),
+			Name:       types.StringValue("wg"),
+			Enabled:    types.BoolValue(true),
+			Subnet:     cidrtypes.NewIPv4PrefixValue("192.0.2.1/24"),
+			SubnetIPv6: cidrtypes.NewIPv6PrefixNull(),
+			DNS:        dns(t),
+			WAN:        wan(t, "any", "wan"),
+			Wireguard:  wireguard(t, 51820),
+			L2TP:       types.ObjectNull(vpnServerL2TPModel{}.AttributeTypes()),
+			OpenVPN:    types.ObjectNull(vpnServerOpenVPNModel{}.AttributeTypes()),
+		}
+	}
+
+	cases := []struct {
+		name   string
+		change func(t *testing.T, plan *vpnServerResourceModel)
+		manual bool
+	}{
+		{"no change", func(*testing.T, *vpnServerResourceModel) {}, false},
+		{"name and enabled", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Name = types.StringValue("wg2")
+			p.Enabled = types.BoolValue(false)
+		}, false},
+		{"port", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Wireguard = wireguard(t, 51821)
+		}, false},
+		{"subnet", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Subnet = cidrtypes.NewIPv4PrefixValue("198.51.100.1/24")
+		}, true},
+		{"subnet_ipv6", func(t *testing.T, p *vpnServerResourceModel) {
+			p.SubnetIPv6 = cidrtypes.NewIPv6PrefixValue("fd00:db8::1/64")
+		}, true},
+		{"dns", func(t *testing.T, p *vpnServerResourceModel) {
+			p.DNS = dns(t, "192.0.2.53")
+		}, true},
+		{"wan listen address", func(t *testing.T, p *vpnServerResourceModel) {
+			p.WAN = wan(t, "203.0.113.7", "wan")
+		}, true},
+		{"server type", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Wireguard = types.ObjectNull(vpnServerWireguardModel{}.AttributeTypes())
+			p.L2TP = object(t, vpnServerL2TPModel{}.AttributeTypes(), vpnServerL2TPModel{
+				AllowWeakCiphers: types.BoolValue(false),
+				PreSharedKey:     types.StringValue("psk"),
+			})
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prior, plan := server(t), server(t)
+			tc.change(t, &plan)
+			got := vpnServerUpdateSettingPreference(&plan, &prior)
+			if tc.manual {
+				if got == nil || *got != "manual" {
+					t.Fatalf("setting_preference = %v, want manual", got)
+				}
+				return
+			}
+			if got != nil {
+				t.Fatalf("setting_preference = %q, want nil", *got)
+			}
+
+			// nil keeps the key out of the update body.
+			network, diags := (&vpnServerResource{}).modelToNetwork(ctx, &plan)
+			if diags.HasError() {
+				t.Fatalf("unexpected diags: %v", diags)
+			}
+			network.SettingPreference = got
+			data, err := json.Marshal(network)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(data, &body); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if v, ok := body["setting_preference"]; ok {
+				t.Errorf("setting_preference = %v in the body, want it left out", v)
+			}
+		})
+	}
 }
 
 func Test_vpnServerResource_privateKeyWOSchema(t *testing.T) {

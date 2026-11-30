@@ -3,11 +3,14 @@ page_title: Vpn Server (Resource)
 subcategory: ""
 description: |-
   unifi_vpn_server manages VPN server configurations (WireGuard, L2TP, or OpenVPN) in the UniFi controller.
+  A server is created with its "Advanced" settings in the UI on Manual. An update leaves Auto or Manual as the controller has it, unless it changes what that section holds (subnet, subnet_ipv6, dns, wan) or the server's type: the UI sets those in Manual only, so such an update switches the server to Manual.
 ---
 
 # Vpn Server (Resource)
 
 `unifi_vpn_server` manages VPN server configurations (WireGuard, L2TP, or OpenVPN) in the UniFi controller.
+
+A server is created with its "Advanced" settings in the UI on Manual. An update leaves Auto or Manual as the controller has it, unless it changes what that section holds (`subnet`, `subnet_ipv6`, `dns`, `wan`) or the server's type: the UI sets those in Manual only, so such an update switches the server to Manual.
 
 ## Example Usage
 
