@@ -17,13 +17,16 @@ resource "unifi_vpn_server" "wireguard" {
 
 # WireGuard server that also pushes custom DNS servers to connecting clients and
 # binds to a specific WAN interface. `dns.enabled` defaults to true when
-# `servers` is non-empty.
+# `servers` is non-empty. `client_address` puts a dynamic DNS name instead of
+# the WAN IP into the client configurations UniFi generates, so they keep
+# working when the ISP assigns a new WAN IP.
 resource "unifi_vpn_server" "wireguard_dns" {
   name   = "wireguard-dns"
   subnet = "10.101.0.1/24"
 
   wireguard = {
-    port = 51821
+    port           = 51821
+    client_address = "vpn.example.com"
   }
 
   dns = {

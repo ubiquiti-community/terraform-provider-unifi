@@ -31,13 +31,16 @@ resource "unifi_vpn_server" "wireguard" {
 
 # WireGuard server that also pushes custom DNS servers to connecting clients and
 # binds to a specific WAN interface. `dns.enabled` defaults to true when
-# `servers` is non-empty.
+# `servers` is non-empty. `client_address` puts a dynamic DNS name instead of
+# the WAN IP into the client configurations UniFi generates, so they keep
+# working when the ISP assigns a new WAN IP.
 resource "unifi_vpn_server" "wireguard_dns" {
   name   = "wireguard-dns"
   subnet = "10.101.0.1/24"
 
   wireguard = {
-    port = 51821
+    port           = 51821
+    client_address = "vpn.example.com"
   }
 
   dns = {
@@ -206,6 +209,7 @@ Optional:
 
 Optional:
 
+- `client_address` (String) The address that the client configurations UniFi generates (each peer's configuration file and QR code) point at instead of the WAN IP: a hostname, such as a dynamic DNS name, or an IP address, without the port. This is the UI's "Alternate Address for Clients". When not set, the override is switched off, one set in the UI included, and the configurations carry the current WAN IP. Configurations handed out before a change keep their address.
 - `ip_version` (String) The address family the server listens on, `v4` or `v6`: one per server (the UI's IP Address choice between the WAN's IPv4 and IPv6 addresses). Defaults to `v4` for a new server, which is also what a server without the setting does; an existing server keeps the controller's value when this is not set (#544).
 - `port` (Number) UDP port for the WireGuard server to listen on. Defaults to `51820` for a new server; an existing server keeps the controller's port when this is not set (#544).
 - `private_key` (String, Sensitive) WireGuard private key for this server (base64). If neither this nor `private_key_wo` is specified, the provider generates one at create time (the controller does not generate it and rejects a server without a key). Stored in state; use `private_key_wo` to avoid persisting the secret.

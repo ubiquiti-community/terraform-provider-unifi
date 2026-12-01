@@ -3,6 +3,7 @@ package unifi
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -759,6 +760,7 @@ func Test_vpnServerWireguardModel_AttributeTypes(t *testing.T) {
 	got := m.AttributeTypes()
 	for _, key := range []string{
 		"private_key", "private_key_wo", "private_key_wo_version", "public_key", "port",
+		"ip_version", "client_address",
 	} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("AttributeTypes() missing key %q", key)
@@ -1705,6 +1707,207 @@ func Test_vpnServerResource_wireguardIPv6(t *testing.T) {
 		}
 		if v := got.WireguardInterfaceBindingModeIPVersion; v != nil {
 			t.Errorf("WireguardInterfaceBindingModeIPVersion = %q, want nil", *v)
+		}
+	})
+}
+
+// client_address is the UI's "Alternate Address for Clients": the override
+// and its flag on the controller. The flag goes out on every write, so null
+// switches an override off, and only a switched-on override reads back.
+func Test_vpnServerResource_clientAddress(t *testing.T) {
+	ctx := context.Background()
+	r := &vpnServerResource{}
+	const (
+		host        = "vpn.example.com"
+		overrideKey = "vpn_client_configuration_remote_ip_override"
+		enabledKey  = "vpn_client_configuration_remote_ip_override_enabled"
+	)
+
+	write := func(t *testing.T, clientAddress types.String) map[string]any {
+		t.Helper()
+		wgObj, d := types.ObjectValueFrom(
+			ctx,
+			vpnServerWireguardModel{}.AttributeTypes(),
+			vpnServerWireguardModel{
+				PrivateKey:    types.StringValue("WPiBa/Ak1W+8Sp8L5yvbyhHeRO2o5kJvihq2VtJ+kFg="),
+				Port:          types.Int64Value(51820),
+				IPVersion:     types.StringValue("v4"),
+				ClientAddress: clientAddress,
+			},
+		)
+		if d.HasError() {
+			t.Fatalf("building wireguard object: %v", d)
+		}
+		network, diags := r.modelToNetwork(ctx, &vpnServerResourceModel{
+			Name:      types.StringValue("wg"),
+			Enabled:   types.BoolValue(true),
+			Subnet:    cidrtypes.NewIPv4PrefixValue("192.0.2.1/24"),
+			Wireguard: wgObj,
+			L2TP:      types.ObjectNull(vpnServerL2TPModel{}.AttributeTypes()),
+			OpenVPN:   types.ObjectNull(vpnServerOpenVPNModel{}.AttributeTypes()),
+			DNS:       types.ObjectNull(vpnServerDNSModel{}.AttributeTypes()),
+			WAN:       types.ObjectNull(vpnServerWANModel{}.AttributeTypes()),
+		})
+		if diags.HasError() {
+			t.Fatalf("unexpected diags: %v", diags)
+		}
+		data, err := json.Marshal(network)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(data, &body); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return body
+	}
+
+	t.Run("write: set sends the address and switches it on", func(t *testing.T) {
+		body := write(t, types.StringValue(host))
+		if body[overrideKey] != host || body[enabledKey] != true {
+			t.Errorf("%s = %v, %s = %v, want %q and true",
+				overrideKey, body[overrideKey], enabledKey, body[enabledKey], host)
+		}
+	})
+
+	t.Run("write: null switches it off", func(t *testing.T) {
+		body := write(t, types.StringNull())
+		if got, ok := body[enabledKey]; !ok || got != false {
+			t.Errorf("%s = %v (present %v), want false", enabledKey, got, ok)
+		}
+		if got, ok := body[overrideKey]; ok {
+			t.Errorf("%s = %v, want it left out", overrideKey, got)
+		}
+	})
+
+	t.Run("write: unknown sends neither", func(t *testing.T) {
+		body := write(t, types.StringUnknown())
+		for _, key := range []string{overrideKey, enabledKey} {
+			if got, ok := body[key]; ok {
+				t.Errorf("%s = %v, want it left out", key, got)
+			}
+		}
+	})
+
+	read := func(t *testing.T, address *string, enabled *bool) types.String {
+		t.Helper()
+		network := &unifi.Network{
+			ID:                                     "net-1",
+			Name:                                   new("wg"),
+			Enabled:                                new(true),
+			IPSubnet:                               new("192.0.2.1/24"),
+			VPNType:                                new("wireguard-server"),
+			LocalPort:                              new(int64(51820)),
+			VPNClientConfigurationRemoteIPOverride: address,
+			VPNClientConfigurationRemoteIPOverrideEnabled: enabled,
+		}
+		var model vpnServerResourceModel
+		if d := r.networkToModel(
+			ctx,
+			network,
+			&model,
+			"default",
+			&vpnServerResourceModel{},
+		); d.HasError() {
+			t.Fatalf("unexpected diags: %v", d)
+		}
+		var wg vpnServerWireguardModel
+		if d := model.Wireguard.As(
+			ctx,
+			&wg,
+			struct{ UnhandledNullAsEmpty, UnhandledUnknownAsEmpty bool }{},
+		); d.HasError() {
+			t.Fatalf("reading wireguard: %v", d)
+		}
+		return wg.ClientAddress
+	}
+
+	readCases := []struct {
+		name    string
+		address *string
+		enabled *bool
+		want    types.String
+	}{
+		{"read: switched on", new(host), new(true), types.StringValue(host)},
+		{"read: switched off keeps its address", new(host), new(false), types.StringNull()},
+		{"read: never set", nil, nil, types.StringNull()},
+		{"read: switched on without an address", new(""), new(true), types.StringNull()},
+	}
+	for _, tc := range readCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := read(t, tc.address, tc.enabled); !got.Equal(tc.want) {
+				t.Errorf("client_address = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A state written before client_address existed has no such key in its
+// wireguard object. It decodes with the attribute null, at the current schema
+// version (the framework's passthrough) and through the version 0 upgrader.
+func TestVPNServerState_withoutClientAddress(t *testing.T) {
+	ctx := context.Background()
+	r := &vpnServerResource{}
+	var schemaResp fwresource.SchemaResponse
+	r.Schema(ctx, fwresource.SchemaRequest{}, &schemaResp)
+	schemaType := schemaResp.Schema.Type().TerraformType(ctx)
+
+	prior := []byte(`{
+		"id": "net-1", "site": "default", "name": "wg", "enabled": true,
+		"subnet": "192.0.2.1/24", "subnet_ipv6": null,
+		"dns": {"enabled": false, "servers": null},
+		"wan": {"ip": "any", "interface": "wan"},
+		"radiusprofile_id": null,
+		"wireguard": {
+			"private_key": "WPiBa/Ak1W+8Sp8L5yvbyhHeRO2o5kJvihq2VtJ+kFg=",
+			"private_key_wo": null, "private_key_wo_version": null,
+			"public_key": "7B+2Z3odPbDNsfVr+F8invj6/mBKLVaolOHXZoCaBA0=",
+			"port": 51820, "ip_version": "v4"
+		},
+		"l2tp": null, "openvpn": null, "timeouts": null
+	}`)
+
+	clientAddress := func(t *testing.T, val tftypes.Value) tftypes.Value {
+		t.Helper()
+		var root, wg map[string]tftypes.Value
+		if err := val.As(&root); err != nil {
+			t.Fatalf("as object: %v", err)
+		}
+		if err := root["wireguard"].As(&wg); err != nil {
+			t.Fatalf("wireguard as object: %v", err)
+		}
+		return wg["client_address"]
+	}
+
+	t.Run("current version", func(t *testing.T) {
+		val, err := (&tfprotov6.RawState{JSON: prior}).UnmarshalWithOpts(
+			schemaType,
+			tfprotov6.UnmarshalOpts{
+				ValueFromJSONOpts: tftypes.ValueFromJSONOpts{IgnoreUndefinedAttributes: true},
+			},
+		)
+		if err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if got := clientAddress(t, val); !got.IsNull() {
+			t.Errorf("client_address = %v, want null", got)
+		}
+	})
+
+	t.Run("version 0", func(t *testing.T) {
+		resp := &fwresource.UpgradeStateResponse{}
+		r.UpgradeState(ctx)[0].StateUpgrader(ctx, fwresource.UpgradeStateRequest{
+			RawState: &tfprotov6.RawState{JSON: prior},
+		}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("upgrade failed: %v", resp.Diagnostics)
+		}
+		val, err := resp.DynamicValue.Unmarshal(schemaType)
+		if err != nil {
+			t.Fatalf("unmarshal upgraded value: %v", err)
+		}
+		if got := clientAddress(t, val); !got.IsNull() {
+			t.Errorf("client_address = %v, want null", got)
 		}
 	})
 }

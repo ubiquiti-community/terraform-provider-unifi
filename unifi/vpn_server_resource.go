@@ -115,6 +115,7 @@ type vpnServerWireguardModel struct {
 	PublicKey           types.String `tfsdk:"public_key"`
 	Port                types.Int64  `tfsdk:"port"`
 	IPVersion           types.String `tfsdk:"ip_version"`
+	ClientAddress       types.String `tfsdk:"client_address"`
 }
 
 func (m vpnServerWireguardModel) AttributeTypes() map[string]attr.Type {
@@ -125,6 +126,7 @@ func (m vpnServerWireguardModel) AttributeTypes() map[string]attr.Type {
 		"public_key":             types.StringType,
 		"port":                   types.Int64Type,
 		"ip_version":             types.StringType,
+		"client_address":         types.StringType,
 	}
 }
 
@@ -484,6 +486,20 @@ func (r *vpnServerResource) Schema(
 						},
 						PlanModifiers: []planmodifier.String{
 							planmodifiers.StringDefaultOnCreate("v4"),
+						},
+					},
+					"client_address": schema.StringAttribute{
+						MarkdownDescription: "The address that the client configurations UniFi " +
+							"generates (each peer's configuration file and QR code) point at " +
+							"instead of the WAN IP: a hostname, such as a dynamic DNS name, or " +
+							"an IP address, without the port. This is the UI's \"Alternate " +
+							"Address for Clients\". When not set, the override is switched off, " +
+							"one set in the UI included, and the configurations carry the " +
+							"current WAN IP. Configurations handed out before a change keep " +
+							"their address.",
+						Optional: true,
+						Validators: []validator.String{
+							stringvalidator.LengthAtLeast(1),
 						},
 					},
 				},
@@ -1164,6 +1180,10 @@ func (r *vpnServerResource) modelToNetwork(
 			network.WireguardInterfaceBindingModeIPVersion = stringPointerIfKnown(
 				wireguard.IPVersion,
 			)
+			network.VPNClientConfigurationRemoteIPOverride,
+				network.VPNClientConfigurationRemoteIPOverrideEnabled = vpnServerClientAddressFields(
+				wireguard.ClientAddress,
+			)
 		}
 	}
 
@@ -1233,6 +1253,32 @@ func vpnServerCreateDefaults(network *unifi.Network) {
 			network.LocalPort = new(int64(1194))
 		}
 	}
+}
+
+// vpnServerClientAddressFields maps client_address to the controller's
+// override and its flag. Set, both are sent; null switches the override off
+// and leaves the address the controller holds, which no longer reaches a
+// client configuration. Unknown sends neither.
+func vpnServerClientAddressFields(clientAddress types.String) (*string, *bool) {
+	if clientAddress.IsUnknown() {
+		return nil, nil
+	}
+	if clientAddress.IsNull() {
+		return nil, new(false)
+	}
+	return clientAddress.ValueStringPointer(), new(true)
+}
+
+// vpnServerClientAddress reads client_address back: the override while its
+// flag is on, null otherwise. A switched-off override keeps its address on
+// the controller, so the address alone does not count.
+func vpnServerClientAddress(network *unifi.Network) types.String {
+	enabled := network.VPNClientConfigurationRemoteIPOverrideEnabled
+	address := network.VPNClientConfigurationRemoteIPOverride
+	if enabled == nil || !*enabled || address == nil || *address == "" {
+		return types.StringNull()
+	}
+	return types.StringValue(*address)
 }
 
 // networkToModel converts from unifi.Network to Terraform model.
@@ -1361,7 +1407,8 @@ func (r *vpnServerResource) networkToModel(
 			PublicKey:           strPtrToType(network.WireguardPublicKey),
 			Port:                types.Int64PointerValue(network.LocalPort),
 			// A server without the setting listens on IPv4.
-			IPVersion: types.StringValue("v4"),
+			IPVersion:     types.StringValue("v4"),
+			ClientAddress: vpnServerClientAddress(network),
 		}
 		if v := network.WireguardInterfaceBindingModeIPVersion; v != nil && *v != "" {
 			wireguardValue.IPVersion = types.StringValue(*v)
