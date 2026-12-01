@@ -248,3 +248,5 @@ tool (
 	github.com/miniscruff/changie
 	gotest.tools/gotestsum
 )
+
+replace github.com/ubiquiti-community/go-unifi => github.com/teemow/go-unifi v1.33.43-0.20261201075810-4c933c0bf95d
