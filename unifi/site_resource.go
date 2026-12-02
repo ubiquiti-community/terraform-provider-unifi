@@ -251,6 +251,15 @@ func (r *siteFrameworkResource) Read(
 	if !state.ID.IsNull() && !state.ID.IsUnknown() {
 		// Get the Site from the API
 		site, err = r.client.GetSite(ctx, state.ID.ValueString())
+		if _, ok := err.(*unifi.NotFoundError); ok {
+			site, err = rekeyedSite(
+				ctx,
+				r.client,
+				state.ID.ValueString(),
+				state.Name.ValueString(),
+				err,
+			)
+		}
 		if err != nil {
 			if _, ok := err.(*unifi.NotFoundError); ok {
 				removeResourceOnRead(ctx, resp, siteIdentityModel{ID: state.ID})
@@ -616,3 +625,39 @@ func (r *siteFrameworkResource) List(
 		}
 	}
 }
+
+// rekeyedSite finds a site that UniFi Network 11 re-keyed. The upgrade gives
+// every site a UUID _id, and GetSite matches the ID in a list of sites, so a
+// site stored under its pre-11 ObjectID is not found, and Read used to drop it.
+// The next apply then created a second site. The short name ("default", or
+// the generated name of a site created through the API) is unique on a
+// controller and survives the upgrade, so the site is found again by name.
+//
+// It only looks when id is an ObjectID and the site found by name has a UUID,
+// so on a controller before Network 11 a deleted site is still dropped. In
+// every other case it returns notFound unchanged.
+func rekeyedSite(
+	ctx context.Context,
+	c *Client,
+	id, name string,
+	notFound error,
+) (*unifi.Site, error) {
+	if !siteObjectIDPattern.MatchString(id) || name == "" {
+		return nil, notFound
+	}
+	site, err := c.GetSiteByName(ctx, name)
+	if _, ok := err.(*unifi.NotFoundError); ok {
+		return nil, notFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if siteObjectIDPattern.MatchString(site.ID) {
+		return nil, notFound
+	}
+	return site, nil
+}
+
+// siteObjectIDPattern matches a 24-hex MongoDB ObjectID, the form a site ID
+// had before UniFi Network 11.
+var siteObjectIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)
