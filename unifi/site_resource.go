@@ -442,7 +442,7 @@ func (r *siteFrameworkResource) ImportState(
 		if id.IsNull() || id.ValueString() == "" {
 			resp.Diagnostics.AddError(
 				"Invalid Import Identity",
-				"Site identity must have `id` set to the site's 24-hex controller id.",
+				"Site identity must have `id` set to the site's controller id (a 24-hex id or a UUID).",
 			)
 			return
 		}
@@ -451,11 +451,11 @@ func (r *siteFrameworkResource) ImportState(
 	}
 
 	// Import by ID string (terraform import CLI, or import block with id set):
-	// a 24-hex controller id, or a site name (optionally with a `name=` prefix).
+	// a controller id (24-hex before Network 11, a UUID after), or a site name (optionally with a `name=` prefix).
 	rootAttributeName := "name"
 	if after, ok := strings.CutPrefix(req.ID, "name="); ok {
 		req.ID = after
-	} else if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(req.ID) {
+	} else if isControllerID(req.ID) {
 		rootAttributeName = "id"
 	}
 
@@ -481,12 +481,12 @@ func (r *siteFrameworkResource) siteToModel(
 	if site == nil {
 		// Defensive: the read paths now return before reaching here on a
 		// not-found, but never dereference a nil site (it previously panicked —
-		// #261, e.g. importing with an identifier that is neither a 24-hex id
+		// #261, e.g. importing with an identifier that is neither a controller id
 		// nor a known site name).
 		diags.AddError(
 			"Site Not Found",
-			"No site matched the given identifier. Import a site by its 24-hex "+
-				"id, or by name with 'name=<site-name>' (e.g. 'name=default').",
+			"No site matched the given identifier. Import a site by its "+
+				"controller id (24-hex or UUID), or by name with 'name=<site-name>' (e.g. 'name=default').",
 		)
 		return diags
 	}
