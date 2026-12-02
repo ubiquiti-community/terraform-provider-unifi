@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -567,7 +566,7 @@ func (r *networkResource) Schema(
 					stringvalidator.OneOf("auto", "manual"),
 				},
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.UseNonNullStateForUnknown(),
 				},
 			},
 			"internet_access": schema.BoolAttribute{
@@ -1795,6 +1794,14 @@ func (r *networkResource) Read(
 		// Get the network by ID
 		network, err = r.client.GetNetwork(ctx, site, id)
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					networkIdentityModel{ID: types.StringValue(id), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading network",
 				"Could not read network ID "+id+": "+err.Error(),
@@ -1805,6 +1812,14 @@ func (r *networkResource) Read(
 		// Get the network by name
 		network, err = r.client.GetNetworkByName(ctx, site, data.Name.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					networkIdentityModel{ID: types.StringNull(), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading network",
 				"Could not read network name "+data.Name.ValueString()+": "+err.Error(),
@@ -2048,7 +2063,7 @@ func (r *networkResource) ImportState(
 	resp *resource.ImportStateResponse,
 ) {
 	// Import by ID string (terraform import CLI, or import block with id set).
-	// Formats: "site:id", "name=<name>", a bare 24-hex controller ObjectID, or
+	// Formats: "site:id", "name=<name>", a bare controller ID (ObjectID or UUID), or
 	// a plain network name.
 	if req.ID != "" {
 		var site types.String
@@ -2063,7 +2078,7 @@ func (r *networkResource) ImportState(
 		if strings.HasPrefix(req.ID, "name=") {
 			req.ID = strings.TrimPrefix(req.ID, "name=")
 			resource.ImportStatePassthroughID(ctx, path.Root("name"), req, resp)
-		} else if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(req.ID) {
+		} else if isControllerID(req.ID) {
 			idModel := networkIdentityModel{ID: types.StringValue(req.ID), Site: site}
 			resp.Diagnostics.Append(
 				resp.State.SetAttribute(ctx, path.Root("id"), idModel.ID)...)

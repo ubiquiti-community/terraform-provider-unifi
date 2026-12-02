@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -34,6 +33,7 @@ import (
 	"github.com/ubiquiti-community/go-unifi/unifi"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/planmodifiers"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/util"
+	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/validators"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -277,11 +277,6 @@ func (r *vpnServerResource) Schema(
 	req resource.SchemaRequest,
 	resp *resource.SchemaResponse,
 ) {
-	wanInterfaceValidator := stringvalidator.RegexMatches(
-		regexp.MustCompile(`^wan[2-9]?$`),
-		"must be 'wan' or 'wan2' through 'wan9'",
-	)
-
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "`unifi_vpn_server` manages VPN server configurations (WireGuard, L2TP, or OpenVPN) in the UniFi controller.",
 		// Version history:
@@ -391,7 +386,7 @@ func (r *vpnServerResource) Schema(
 						Optional: true,
 						Computed: true,
 						Validators: []validator.String{
-							wanInterfaceValidator,
+							validators.WANInterface(),
 						},
 						PlanModifiers: []planmodifier.String{
 							planmodifiers.StringDefaultOnCreateKeepNull("wan"),
@@ -829,6 +824,17 @@ func (r *vpnServerResource) Read(
 	if lookupID != "" {
 		network, err = r.client.GetNetwork(ctx, site, lookupID)
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					vpnServerIdentityModel{
+						ID:   types.StringValue(lookupID),
+						Site: types.StringValue(site),
+					},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading VPN Server",
 				"Could not read VPN server ID "+lookupID+": "+err.Error(),
@@ -838,6 +844,14 @@ func (r *vpnServerResource) Read(
 	} else {
 		network, err = r.client.GetNetworkByName(ctx, site, data.Name.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					vpnServerIdentityModel{ID: types.StringNull(), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading VPN Server",
 				"Could not read VPN server name "+data.Name.ValueString()+": "+err.Error(),
@@ -1047,7 +1061,7 @@ func (r *vpnServerResource) ImportState(
 		return
 	}
 
-	if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(importID) {
+	if isControllerID(importID) {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), importID)...)
 		idModel := vpnServerIdentityModel{
 			ID:   types.StringValue(importID),
