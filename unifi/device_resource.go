@@ -34,6 +34,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/ubiquiti-community/go-unifi/unifi"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/util"
@@ -1105,12 +1106,59 @@ func (r *deviceResource) UpgradeState(
 			util.SetDurationField(state, "lcm_idle_timeout", time.Second)
 			util.EachObject(state, "port_override", func(pm map[string]any) {
 				util.SetDurationField(pm, "dot1x_idle_timeout", time.Second)
+				dropUnsetPortFlags(pm)
 			})
 		}),
 		// v1 already stores durations as strings; only the List->Set change
 		// applies, which reconcileType handles against the current schema type.
 		1: upgrader(func(map[string]any) {}),
 		2: upgrader(func(map[string]any) {}),
+	}
+}
+
+// v0PortFlags are the Optional+Computed booleans of a port_override in schema
+// version 0, under their flat v0 names.
+var v0PortFlags = []string{
+	"autoneg",
+	"egress_rate_limit_kbps_enabled",
+	"flow_control_enabled",
+	"full_duplex",
+	"isolation",
+	"lldpmed_enabled",
+	"lldpmed_notify_enabled",
+	"port_keepalive_enabled",
+	"port_security_enabled",
+	"stormctrl_bcast_enabled",
+	"stormctrl_mcast_enabled",
+	"stormctrl_ucast_enabled",
+	"stp_port_mode",
+}
+
+// dropUnsetPortFlags removes the `false` flags from a v0 port_override.
+//
+// Up to v0.41 a Read copied every flag of a declared port from the
+// controller, which leaves a flag it does not override out of port_overrides,
+// so a v0 element can hold `false` for each one the configuration never
+// mentions. Later versions keep an unset flag null, and the upgraded element
+// has to look the same or it no longer lines up with its block:
+//
+//   - a nested group of such flags (`lldpmed = { enabled = false, … }`) is an
+//     object where the configuration has null, so Terraform no longer pairs
+//     the element with its block. Every plan then removes and re-adds every
+//     override with its computed attributes unknown, and the apply ends in
+//     "Provider returned invalid result object after apply";
+//   - any leftover value makes the planned element differ from the block, and
+//     the framework then applies op_mode's default over a configured
+//     `aggregate`, so the plan turns every LAG port into `switch`.
+//
+// A flag the configuration does set to `false` is dropped as well: the first
+// plan shows it as a change and the apply sends it again. `true` is never the
+// unset value, so it is kept.
+func dropUnsetPortFlags(po map[string]any) {
+	for _, key := range v0PortFlags {
+		if set, ok := po[key].(bool); ok && !set {
+			delete(po, key)
+		}
 	}
 }
 
@@ -1583,7 +1631,10 @@ func (r *deviceResource) Create(
 	// only manage a subset (e.g. 27). Terraform's post-apply consistency check
 	// requires the set length to match the plan. On subsequent Read, the full
 	// port state will be loaded, which may cause a one-time update on next apply.
-	plan.PortOverride = plannedPortOverride
+	plan.PortOverride = resolvePlannedPortOverrides(ctx, &resp.Diagnostics, plannedPortOverride)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// Keep the practitioner's declared radio_table shape (count/order/declared
 	// values); resolve only the sub-fields they left undeclared from the
@@ -1846,7 +1897,10 @@ func (r *deviceResource) Update(
 	}
 
 	// Restore port_override from plan (API returns all ports, plan has subset)
-	plan.PortOverride = plannedPortOverride
+	plan.PortOverride = resolvePlannedPortOverrides(ctx, &resp.Diagnostics, plannedPortOverride)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// Keep the practitioner's declared radio_table shape (count/order/declared
 	// values); resolve only the sub-fields they left undeclared from the
@@ -2858,22 +2912,12 @@ func reconcilePortOverride(
 		}
 	}
 	if !pm.ExcludedNetworkIDs.IsNull() {
-		if len(apiPO.ExcludedNetworkIDs) > 0 {
-			sorted := make([]string, len(apiPO.ExcludedNetworkIDs))
-			copy(sorted, apiPO.ExcludedNetworkIDs)
-			sort.Strings(sorted)
-			vals := make([]attr.Value, len(sorted))
-			for i, id := range sorted {
-				vals[i] = types.StringValue(id)
-			}
-			setVal, setDiags := types.SetValue(types.StringType, vals)
-			diags.Append(setDiags...)
-			updated.ExcludedNetworkIDs = setVal
-		} else {
-			emptySet, setDiags := types.SetValue(types.StringType, []attr.Value{})
-			diags.Append(setDiags...)
-			updated.ExcludedNetworkIDs = emptySet
-		}
+		// The controller can store a network ID twice (a new network is
+		// appended to every Custom-tagged port); stringSetFromAPI drops the
+		// duplicate a set cannot hold.
+		setVal, setDiags := stringSetFromAPI(apiPO.ExcludedNetworkIDs, false)
+		diags.Append(setDiags...)
+		updated.ExcludedNetworkIDs = setVal
 	}
 	if !pm.TaggedNetworkIDs.IsNull() && !pm.TaggedNetworkIDs.IsUnknown() {
 		// Configured: surface the controller's value as a set (order and
@@ -2975,6 +3019,68 @@ func (r *deviceResource) reconcilePortOverrides(
 		return prior, diags
 	}
 	return setValue, diags
+}
+
+// resolvePlannedPortOverrides returns the planned port_override set with every
+// attribute the plan left unknown set to null.
+//
+// The plan cannot be stored as it is. On a create, and on an update once
+// anything on the device changes, the framework marks the unset
+// Optional+Computed attributes of a port_override unknown wherever the planned
+// element equals its block. That is the case for a block that sets op_mode;
+// one that leaves it out differs from its block by op_mode's default. Stored
+// unresolved, those end the apply in "Provider returned invalid result object
+// after apply", after the write has gone through, and leave a created device
+// tainted.
+//
+// Null, not the controller's value: an element has to stay equal to its block.
+// Read keeps an unset attribute null for the same reason. A value the block
+// does not set makes the next plan miss the block when it looks the element
+// up, and the framework then applies op_mode's default over a configured
+// `aggregate`; a nested group resolved to an object of nulls is not paired
+// with its block at all (#616).
+func resolvePlannedPortOverrides(
+	ctx context.Context,
+	diags *diag.Diagnostics,
+	planned types.Set,
+) types.Set {
+	if planned.IsNull() || planned.IsUnknown() {
+		return planned
+	}
+
+	raw, err := planned.ToTerraformValue(ctx)
+	if err == nil {
+		raw, err = tftypes.Transform(
+			raw,
+			func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
+				if v.IsKnown() {
+					return v, nil
+				}
+				return tftypes.NewValue(v.Type(), nil), nil
+			},
+		)
+	}
+	var resolved attr.Value
+	if err == nil {
+		resolved, err = planned.Type(ctx).ValueFromTerraform(ctx, raw)
+	}
+	if err != nil {
+		diags.AddError(
+			"Error Resolving Port Overrides",
+			fmt.Sprintf("Could not resolve the planned port overrides: %s", err),
+		)
+		return planned
+	}
+
+	set, ok := resolved.(types.Set)
+	if !ok {
+		diags.AddError(
+			"Error Resolving Port Overrides",
+			fmt.Sprintf("Planned port overrides resolved to %T, not a set.", resolved),
+		)
+		return planned
+	}
+	return set
 }
 
 // resolveUnknownPortOverrideAttrs fills any attribute in dst that is still
@@ -3185,23 +3291,13 @@ func apiPortOverrideToModel(po unifi.DevicePortOverrides) (portOverrideModel, di
 		model.AggregateMembers = listVal
 	}
 
-	if len(po.ExcludedNetworkIDs) == 0 {
-		model.ExcludedNetworkIDs = types.SetNull(types.StringType)
-	} else {
-		sortedExcluded := make([]string, len(po.ExcludedNetworkIDs))
-		copy(sortedExcluded, po.ExcludedNetworkIDs)
-		sort.Strings(sortedExcluded)
-		excludedValues := make([]attr.Value, 0, len(sortedExcluded))
-		for _, id := range sortedExcluded {
-			excludedValues = append(excludedValues, types.StringValue(id))
-		}
-		setVal, setDiags := types.SetValue(types.StringType, excludedValues)
-		diags.Append(setDiags...)
-		if diags.HasError() {
-			return model, diags
-		}
-		model.ExcludedNetworkIDs = setVal
+	// Duplicates from the controller are dropped (see reconcilePortOverride).
+	excludedSet, excludedDiags := stringSetFromAPI(po.ExcludedNetworkIDs, true)
+	diags.Append(excludedDiags...)
+	if diags.HasError() {
+		return model, diags
 	}
+	model.ExcludedNetworkIDs = excludedSet
 
 	// #235: this must always be a typed value. Leaving it as the zero-value
 	// types.Set makes ObjectValueFrom fail with a "!!! MISSING TYPE !!!" Value
@@ -3213,20 +3309,12 @@ func apiPortOverrideToModel(po unifi.DevicePortOverrides) (portOverrideModel, di
 	}
 	model.TaggedNetworkIDs = taggedSet
 
-	if len(po.MulticastRouterNetworkIDs) == 0 {
-		model.MulticastRouterNetworkIDs = types.SetNull(types.StringType)
-	} else {
-		multicastValues := make([]attr.Value, 0, len(po.MulticastRouterNetworkIDs))
-		for _, id := range po.MulticastRouterNetworkIDs {
-			multicastValues = append(multicastValues, types.StringValue(id))
-		}
-		setVal, setDiags := types.SetValue(types.StringType, multicastValues)
-		diags.Append(setDiags...)
-		if diags.HasError() {
-			return model, diags
-		}
-		model.MulticastRouterNetworkIDs = setVal
+	multicastSet, multicastDiags := stringSetFromAPI(po.MulticastRouterNetworkIDs, true)
+	diags.Append(multicastDiags...)
+	if diags.HasError() {
+		return model, diags
 	}
+	model.MulticastRouterNetworkIDs = multicastSet
 
 	macList := types.ListNull(types.StringType)
 	if len(po.PortSecurityMACAddress) > 0 {

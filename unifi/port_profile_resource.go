@@ -3,7 +3,6 @@ package unifi
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
@@ -873,6 +872,7 @@ func (r *portProfileResource) Update(
 
 	portProfile.ID = id
 	portProfile.SiteID = site
+	carryUnexposedPortProfileFields(currentPortProfile, portProfile)
 
 	apiPortProfile, err := r.client.UpdatePortProfile(ctx, site, portProfile)
 	if err != nil {
@@ -1414,7 +1414,7 @@ func (r *portProfileResource) portProfileToModel(
 
 	macAddressSet := types.SetNull(types.StringType)
 	if len(portProfile.PortSecurityMACAddress) > 0 {
-		set, d := types.SetValueFrom(ctx, types.StringType, uniqueProfileStrings(portProfile.PortSecurityMACAddress))
+		set, d := types.SetValueFrom(ctx, types.StringType, portProfile.PortSecurityMACAddress)
 		diags.Append(d...)
 		macAddressSet = set
 	} else if macExplicitlyEmpty {
@@ -1463,21 +1463,19 @@ func (r *portProfileResource) portProfileToModel(
 
 	model.PortKeepaliveEnabled = types.BoolValue(portProfile.PortKeepaliveEnabled)
 
-	if len(portProfile.ExcludedNetworkIDs) > 0 {
-		s, d := types.SetValueFrom(ctx, types.StringType, uniqueProfileStrings(portProfile.ExcludedNetworkIDs))
-		diags.Append(d...)
-		model.ExcludedNetworkConfIDs = s
-	} else {
-		model.ExcludedNetworkConfIDs = types.SetNull(types.StringType)
-	}
+	// The controller can store the same network ID twice: creating a network
+	// appends it to every Custom-trunk profile's excluded list, and an update
+	// that already lists the new ID in the same apply adds it again. A set
+	// cannot hold duplicates ("Duplicate Set Element" on every later plan), so
+	// read through stringSetFromAPI, which drops them; the next update then
+	// writes a clean list back.
+	excluded, d := stringSetFromAPI(portProfile.ExcludedNetworkIDs, true)
+	diags.Append(d...)
+	model.ExcludedNetworkConfIDs = excluded
 
-	if len(portProfile.MulticastRouterNetworkIDs) > 0 {
-		s, d := types.SetValueFrom(ctx, types.StringType, uniqueProfileStrings(portProfile.MulticastRouterNetworkIDs))
-		diags.Append(d...)
-		model.MulticastRouterNetworkIDs = s
-	} else {
-		model.MulticastRouterNetworkIDs = types.SetNull(types.StringType)
-	}
+	multicast, d := stringSetFromAPI(portProfile.MulticastRouterNetworkIDs, true)
+	diags.Append(d...)
+	model.MulticastRouterNetworkIDs = multicast
 
 	// Round-trip the rate-limit, priority-queue and storm-control fields from
 	// the controller. These used to be hardcoded to null/false regardless of
@@ -1729,10 +1727,17 @@ func forwardForTaggedVLANMgmt(taggedVLANMgmt string) string {
 	}
 }
 
-// Normalize collection responses before decoding them into Terraform sets.
-// Work on a copy so reading state never mutates the API response.
-func uniqueProfileStrings(values []string) []string {
-	result := slices.Clone(values)
-	slices.Sort(result)
-	return slices.Compact(result)
+// carryUnexposedPortProfileFields copies from the controller's profile the
+// fields go-unifi always sends but the schema does not expose. The update body
+// is built from the model, so without this every update would send them as
+// false and switch off what was set in the UI (#741).
+func carryUnexposedPortProfileFields(current, body *unifi.PortProfile) {
+	body.EeeEnabled = current.EeeEnabled
+	body.FlowControlEnabled = current.FlowControlEnabled
+	body.LdStatus = current.LdStatus
+	body.LinkDebounceAuto = current.LinkDebounceAuto
+	body.PrecisionTimeProtocolEnabled = current.PrecisionTimeProtocolEnabled
+	body.StablePortEnabled = current.StablePortEnabled
+	body.StpBpduGuardEnabled = current.StpBpduGuardEnabled
+	body.StpUplink = current.StpUplink
 }
