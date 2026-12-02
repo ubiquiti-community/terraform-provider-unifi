@@ -95,6 +95,7 @@ type clientResourceModel struct {
 	FixedIP        types.String       `tfsdk:"fixed_ip"`
 	FixedApMAC     hwtypes.MACAddress `tfsdk:"fixed_ap_mac"`
 	NetworkID      types.String       `tfsdk:"network_id"`
+	FixedIPNetwork types.String       `tfsdk:"fixed_ip_network_id"`
 	Groups         types.List         `tfsdk:"groups"`
 	Blocked        types.Bool         `tfsdk:"blocked"`
 	LocalDNSRecord types.String       `tfsdk:"local_dns_record"`
@@ -274,6 +275,18 @@ Clients are created in the controller when observed on the network, so the resou
 					"port it connects through (UniFi's Network Override, `virtual_network_override_id`). " +
 					"This is not the network of `fixed_ip`: a fixed IP belongs to whichever network's subnet " +
 					"contains it. Read as null while the override is disabled.",
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"fixed_ip_network_id": schema.StringAttribute{
+				MarkdownDescription: "ID of the network the fixed IP reservation belongs to (the `network_id` " +
+					"the controller stores next to `fixed_ip`). It is distinct from `network_id`, which is the " +
+					"network override. Read as null while the controller has none. The controller API omits " +
+					"an empty value, so once set the ID cannot be cleared through the provider; change it to " +
+					"another network ID instead.",
 				Optional: true,
 				Computed: true,
 				PlanModifiers: []planmodifier.String{
@@ -796,6 +809,9 @@ func (r *clientResource) applyPlanToState(
 	if !plan.NetworkID.IsNull() && !plan.NetworkID.IsUnknown() {
 		state.NetworkID = plan.NetworkID
 	}
+	if !plan.FixedIPNetwork.IsNull() && !plan.FixedIPNetwork.IsUnknown() {
+		state.FixedIPNetwork = plan.FixedIPNetwork
+	}
 	if !plan.Groups.IsNull() && !plan.Groups.IsUnknown() {
 		state.Groups = plan.Groups
 	}
@@ -928,6 +944,12 @@ func (r *clientResource) planToClient(
 	fixedApMAC := plan.FixedApMAC.ValueString()
 	localDNSRecord := plan.LocalDNSRecord.ValueString()
 	networkID := plan.NetworkID.ValueString()
+	// An unknown or null fixed_ip_network_id is left out so the controller keeps
+	// the reservation's network.
+	var fixedIPNetworkID string
+	if !plan.FixedIPNetwork.IsNull() && !plan.FixedIPNetwork.IsUnknown() {
+		fixedIPNetworkID = plan.FixedIPNetwork.ValueString()
+	}
 
 	// Resolve tag names to network members group IDs
 	var networkMembersGroupIDs []string
@@ -975,6 +997,9 @@ func (r *clientResource) planToClient(
 
 		// NetworkID maps to VirtualNetworkOverrideID with its enable flag
 		VirtualNetworkOverrideID: networkID,
+
+		// FixedIPNetwork is the network of the fixed IP reservation
+		NetworkID: fixedIPNetworkID,
 
 		// Network members group IDs
 		NetworkMembersGroupIDs: networkMembersGroupIDs,
@@ -1103,6 +1128,7 @@ func (r *clientResource) clientToModel(
 	} else {
 		model.NetworkID = types.StringNull()
 	}
+	model.FixedIPNetwork = util.StringValueOrNull(client.NetworkID)
 
 	// Populate qos_rate from the client's UserGroupID by looking up the client group.
 	if client.UserGroupID != "" {
@@ -1134,12 +1160,8 @@ func (r *clientResource) clientToModel(
 			diags.AddError("Error Resolving Groups", err.Error())
 			return diags
 		}
-		elements := make([]attr.Value, len(tagNames))
-		for i, name := range tagNames {
-			elements[i] = types.StringValue(name)
-		}
 		var listDiags diag.Diagnostics
-		model.Groups, listDiags = types.ListValue(types.StringType, elements)
+		model.Groups, listDiags = listInPriorOrder(ctx, model.Groups, tagNames)
 		diags.Append(listDiags...)
 	} else {
 		model.Groups = types.ListNull(types.StringType)
@@ -1201,6 +1223,12 @@ func (r *clientResource) mergeClient(
 	} else if existing.VirtualNetworkOverrideEnabled != nil && *existing.VirtualNetworkOverrideEnabled {
 		// Turn an active override off; the stored ID stays, as the UI leaves it.
 		merged.VirtualNetworkOverrideEnabled = new(false)
+	}
+
+	// The reservation network is kept unless the plan sets one (an empty
+	// value is omitted by the API, so it cannot be cleared).
+	if planned.NetworkID != "" {
+		merged.NetworkID = planned.NetworkID
 	}
 
 	// FixedAP and its enable flag

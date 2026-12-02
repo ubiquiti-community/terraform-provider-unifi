@@ -215,10 +215,12 @@ resource "unifi_setting" "etherlighting" {
 - `doh` (Attributes) Encrypted DNS (DNS-over-HTTPS) settings. (see [below for nested schema](#nestedatt--doh))
 - `dpi` (Attributes) Deep Packet Inspection (DPI) settings. (see [below for nested schema](#nestedatt--dpi))
 - `etherlighting` (Attributes) Site-wide Etherlighting colors for switches with per-port LED lighting. Switches in `speed` mode color each port by its link speed, those in `network` mode by its network; set the mode per switch with `unifi_device`'s `etherlighting` block. Each list replaces the controller's list when set and is left untouched when omitted. (see [below for nested schema](#nestedatt--etherlighting))
+- `firmware_update` (Attributes) Release channels for updates (Settings > Control Plane > Updates). `mgmt.auto_upgrade` controls whether device firmware is installed automatically; this block controls which channel it comes from. (see [below for nested schema](#nestedatt--firmware_update))
 - `global_switch` (Attributes) Site-wide switch settings (Settings > Networks > Global Switch Settings). On current controllers jumbo frames are only honored here, not via `unifi_device.jumboframe_enabled`. Options not exposed by this block are preserved across updates. (see [below for nested schema](#nestedatt--global_switch))
 - `igmp_snooping` (Attributes) Site-level IGMP snooping setting. On UniFi Network 10.3.x+ the effective IGMP snooping toggle lives here rather than on each network. Advanced querier/flood options configured in the UI are preserved across updates. (see [below for nested schema](#nestedatt--igmp_snooping))
 - `ips` (Attributes) Intrusion Prevention System (IPS/IDS) and threat management settings. Basic IDS/IPS uses the built-in Emerging Threats ruleset and is free. A UniFi CyberSecure subscription adds enhanced threat intelligence from Proofpoint and Cloudflare on top of the base ruleset. (see [below for nested schema](#nestedatt--ips))
 - `lcm` (Attributes) LCD/display (LCM) settings for devices with a screen. (see [below for nested schema](#nestedatt--lcm))
+- `magic_site_to_site_vpn` (Attributes) Site Magic, the site-to-site VPN between gateways of the same UI account. This is the gateway's switch only: the tunnels themselves are set up in Site Manager. The gateway's WireGuard keys in the same setting are never written. (see [below for nested schema](#nestedatt--magic_site_to_site_vpn))
 - `mdns` (Attributes) Multicast DNS (Settings > Networks > Multicast DNS): which networks mDNS is reflected between, and which services. Options not exposed by this block are preserved across updates. (see [below for nested schema](#nestedatt--mdns))
 - `mgmt` (Attributes) Management settings. (see [below for nested schema](#nestedatt--mgmt))
 - `network_optimization` (Attributes) Automated network optimization settings. (see [below for nested schema](#nestedatt--network_optimization))
@@ -230,6 +232,7 @@ resource "unifi_setting" "etherlighting" {
 - `site` (String) The name of the site to associate the settings with.
 - `snmp` (Attributes) SNMP agent settings (Settings > System > SNMP): a v1/v2c community and a single SNMPv3 user. Only configured SNMP settings are read; import does not populate this attribute. (see [below for nested schema](#nestedatt--snmp))
 - `syslog` (Attributes) Remote syslog (rsyslogd) settings. (see [below for nested schema](#nestedatt--syslog))
+- `teleport` (Attributes) Teleport, the one-click remote access VPN into the site. (see [below for nested schema](#nestedatt--teleport))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 - `usg` (Attributes) USG settings. (see [below for nested schema](#nestedatt--usg))
 
@@ -322,6 +325,15 @@ Required:
 - `color` (String) 6-digit hex color without the leading `#` (e.g. `ff0000`).
 - `speed` (String) Link speed: `FE`, `GbE`, `2.5GbE`, `5GbE`, `10GbE`, `25GbE`, `40GbE` or `100GbE`.
 
+
+
+<a id="nestedatt--firmware_update"></a>
+### Nested Schema for `firmware_update`
+
+Optional:
+
+- `controller_channel` (String) The channel the Network application itself is updated from on a self-hosted controller, with the same values as `firmware_channel`. A UniFi OS console updates the application through UniFi OS instead and stores no value. Taken from the controller when not set.
+- `firmware_channel` (String) The channel firmware for adopted UniFi devices (access points, switches) is offered from: `release`, `release-candidate`, `beta`, `alpha` or `internal`. Taken from the controller when not set.
 
 
 <a id="nestedatt--global_switch"></a>
@@ -424,6 +436,14 @@ Optional:
 - `idle_timeout` (Number) Seconds of inactivity before the display turns off (10-3600).
 - `sync` (Boolean) Sync display settings across devices. Taken from the controller when not set (#544).
 - `touch_event` (Boolean) Whether touch events on the display are enabled.
+
+
+<a id="nestedatt--magic_site_to_site_vpn"></a>
+### Nested Schema for `magic_site_to_site_vpn`
+
+Optional:
+
+- `enabled` (Boolean) Whether Site Magic is enabled on this gateway.
 
 
 <a id="nestedatt--mdns"></a>
@@ -624,6 +644,15 @@ Optional:
 - `enabled` (Boolean) Also log this controller's events.
 - `encrypted_only` (Boolean) Only send this controller's logs over an encrypted channel.
 
+
+
+<a id="nestedatt--teleport"></a>
+### Nested Schema for `teleport`
+
+Optional:
+
+- `enabled` (Boolean) Whether Teleport is enabled.
+- `subnet_cidr` (String) The subnet Teleport clients get addresses from. Empty when the controller picks it.
 
 
 <a id="nestedatt--timeouts"></a>

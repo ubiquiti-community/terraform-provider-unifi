@@ -3,10 +3,12 @@ package unifi
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-nettypes/cidrtypes"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	fwlist "github.com/hashicorp/terraform-plugin-framework/list"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -15,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -1709,6 +1712,130 @@ func Test_vpnServerResource_wireguardIPv6(t *testing.T) {
 	})
 }
 
+// An update sends setting_preference = "manual" only when it changes what the
+// UI's "Advanced" section holds or the server's type; otherwise the key stays
+// off the wire and a server on Auto stays on Auto.
+func Test_vpnServerUpdateSettingPreference(t *testing.T) {
+	ctx := context.Background()
+	object := func(t *testing.T, attrTypes map[string]attr.Type, v any) types.Object {
+		t.Helper()
+		obj, d := basetypes.NewObjectValueFrom(ctx, attrTypes, v)
+		if d.HasError() {
+			t.Fatalf("building object: %v", d)
+		}
+		return obj
+	}
+	wireguard := func(t *testing.T, port int64) types.Object {
+		return object(t, vpnServerWireguardModel{}.AttributeTypes(), vpnServerWireguardModel{
+			PrivateKey: types.StringValue("WPiBa/Ak1W+8Sp8L5yvbyhHeRO2o5kJvihq2VtJ+kFg="),
+			Port:       types.Int64Value(port),
+			IPVersion:  types.StringValue("v4"),
+		})
+	}
+	wan := func(t *testing.T, ip, iface string) types.Object {
+		return object(t, vpnServerWANModel{}.AttributeTypes(), vpnServerWANModel{
+			IP:        types.StringValue(ip),
+			Interface: types.StringValue(iface),
+		})
+	}
+	dns := func(t *testing.T, servers ...string) types.Object {
+		list := types.ListNull(types.StringType)
+		if len(servers) > 0 {
+			var d diag.Diagnostics
+			list, d = types.ListValueFrom(ctx, types.StringType, servers)
+			if d.HasError() {
+				t.Fatalf("building list: %v", d)
+			}
+		}
+		return object(t, vpnServerDNSModel{}.AttributeTypes(), vpnServerDNSModel{
+			Enabled: types.BoolValue(len(servers) > 0),
+			Servers: list,
+		})
+	}
+	server := func(t *testing.T) vpnServerResourceModel {
+		return vpnServerResourceModel{
+			ID:         types.StringValue("net-1"),
+			Name:       types.StringValue("wg"),
+			Enabled:    types.BoolValue(true),
+			Subnet:     cidrtypes.NewIPv4PrefixValue("192.0.2.1/24"),
+			SubnetIPv6: cidrtypes.NewIPv6PrefixNull(),
+			DNS:        dns(t),
+			WAN:        wan(t, "any", "wan"),
+			Wireguard:  wireguard(t, 51820),
+			L2TP:       types.ObjectNull(vpnServerL2TPModel{}.AttributeTypes()),
+			OpenVPN:    types.ObjectNull(vpnServerOpenVPNModel{}.AttributeTypes()),
+		}
+	}
+
+	cases := []struct {
+		name   string
+		change func(t *testing.T, plan *vpnServerResourceModel)
+		manual bool
+	}{
+		{"no change", func(*testing.T, *vpnServerResourceModel) {}, false},
+		{"name and enabled", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Name = types.StringValue("wg2")
+			p.Enabled = types.BoolValue(false)
+		}, false},
+		{"port", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Wireguard = wireguard(t, 51821)
+		}, false},
+		{"subnet", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Subnet = cidrtypes.NewIPv4PrefixValue("198.51.100.1/24")
+		}, true},
+		{"subnet_ipv6", func(t *testing.T, p *vpnServerResourceModel) {
+			p.SubnetIPv6 = cidrtypes.NewIPv6PrefixValue("fd00:db8::1/64")
+		}, true},
+		{"dns", func(t *testing.T, p *vpnServerResourceModel) {
+			p.DNS = dns(t, "192.0.2.53")
+		}, true},
+		{"wan listen address", func(t *testing.T, p *vpnServerResourceModel) {
+			p.WAN = wan(t, "203.0.113.7", "wan")
+		}, true},
+		{"server type", func(t *testing.T, p *vpnServerResourceModel) {
+			p.Wireguard = types.ObjectNull(vpnServerWireguardModel{}.AttributeTypes())
+			p.L2TP = object(t, vpnServerL2TPModel{}.AttributeTypes(), vpnServerL2TPModel{
+				AllowWeakCiphers: types.BoolValue(false),
+				PreSharedKey:     types.StringValue("psk"),
+			})
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prior, plan := server(t), server(t)
+			tc.change(t, &plan)
+			got := vpnServerUpdateSettingPreference(&plan, &prior)
+			if tc.manual {
+				if got == nil || *got != "manual" {
+					t.Fatalf("setting_preference = %v, want manual", got)
+				}
+				return
+			}
+			if got != nil {
+				t.Fatalf("setting_preference = %q, want nil", *got)
+			}
+
+			// nil keeps the key out of the update body.
+			network, diags := (&vpnServerResource{}).modelToNetwork(ctx, &plan)
+			if diags.HasError() {
+				t.Fatalf("unexpected diags: %v", diags)
+			}
+			network.SettingPreference = got
+			data, err := json.Marshal(network)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(data, &body); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if v, ok := body["setting_preference"]; ok {
+				t.Errorf("setting_preference = %v in the body, want it left out", v)
+			}
+		})
+	}
+}
+
 func Test_vpnServerResource_privateKeyWOSchema(t *testing.T) {
 	r := &vpnServerResource{}
 	resp := &fwresource.SchemaResponse{}
@@ -2088,6 +2215,98 @@ func Test_vpnServerPrivateKeyPlanModifiers(t *testing.T) {
 			wg(types.StringValue(priv), types.StringNull(), types.Int64Null()))
 		if !got.IsUnknown() {
 			t.Errorf("plan = %v, want unknown", got)
+		}
+	})
+}
+
+func Test_vpnServerResource_clientAddress(t *testing.T) {
+	ctx := context.Background()
+	r := &vpnServerResource{}
+	wgObj, d := types.ObjectValueFrom(
+		ctx,
+		vpnServerWireguardModel{}.AttributeTypes(),
+		vpnServerWireguardModel{
+			PrivateKey: types.StringValue("WPiBa/Ak1W+8Sp8L5yvbyhHeRO2o5kJvihq2VtJ+kFg="),
+			PublicKey:  types.StringNull(),
+			Port:       types.Int64Value(51820),
+		},
+	)
+	if d.HasError() {
+		t.Fatalf("building wireguard object: %v", d)
+	}
+	model := func(clientAddress types.String) *vpnServerResourceModel {
+		return &vpnServerResourceModel{
+			Name:          types.StringValue("wg-server"),
+			Enabled:       types.BoolValue(true),
+			Subnet:        cidrtypes.NewIPv4PrefixValue("10.100.0.1/24"),
+			ClientAddress: clientAddress,
+			Wireguard:     wgObj,
+			L2TP:          types.ObjectNull(vpnServerL2TPModel{}.AttributeTypes()),
+			OpenVPN:       types.ObjectNull(vpnServerOpenVPNModel{}.AttributeTypes()),
+			DNS:           types.ObjectNull(vpnServerDNSModel{}.AttributeTypes()),
+			WAN:           types.ObjectNull(vpnServerWANModel{}.AttributeTypes()),
+		}
+	}
+
+	t.Run("set enables the override", func(t *testing.T) {
+		got, diags := r.modelToNetwork(ctx, model(types.StringValue("vpn.example.com")))
+		if diags.HasError() {
+			t.Fatalf("unexpected diags: %v", diags)
+		}
+		if !got.VPNClientConfigurationRemoteIPOverrideEnabled {
+			t.Error("VPNClientConfigurationRemoteIPOverrideEnabled should be true")
+		}
+		if v := got.VPNClientConfigurationRemoteIPOverride; v == nil || *v != "vpn.example.com" {
+			t.Errorf("VPNClientConfigurationRemoteIPOverride = %v, want vpn.example.com", v)
+		}
+	})
+
+	t.Run("unset disables the override", func(t *testing.T) {
+		got, diags := r.modelToNetwork(ctx, model(types.StringNull()))
+		if diags.HasError() {
+			t.Fatalf("unexpected diags: %v", diags)
+		}
+		if got.VPNClientConfigurationRemoteIPOverrideEnabled {
+			t.Error("VPNClientConfigurationRemoteIPOverrideEnabled should be false")
+		}
+		if got.VPNClientConfigurationRemoteIPOverride != nil {
+			t.Error("VPNClientConfigurationRemoteIPOverride should be nil")
+		}
+	})
+
+	read := func(enabled bool, override *string) types.String {
+		vpnType := "wireguard-server"
+		network := &unifi.Network{
+			ID:       "net-123",
+			Name:     new("wg-server"),
+			Enabled:  new(true),
+			IPSubnet: new("10.100.0.1/24"),
+			VPNType:  &vpnType,
+			VPNClientConfigurationRemoteIPOverrideEnabled: enabled,
+			VPNClientConfigurationRemoteIPOverride:        override,
+		}
+		var m vpnServerResourceModel
+		if diags := r.networkToModel(
+			ctx,
+			network,
+			&m,
+			"default",
+			&vpnServerResourceModel{},
+		); diags.HasError() {
+			t.Fatalf("unexpected diags: %v", diags)
+		}
+		return m.ClientAddress
+	}
+
+	t.Run("enabled override is read back", func(t *testing.T) {
+		if got := read(true, new("vpn.example.com")); got.ValueString() != "vpn.example.com" {
+			t.Errorf("ClientAddress = %v, want vpn.example.com", got)
+		}
+	})
+
+	t.Run("disabled override reads as null", func(t *testing.T) {
+		if got := read(false, new("vpn.example.com")); !got.IsNull() {
+			t.Errorf("ClientAddress = %v, want null", got)
 		}
 	})
 }

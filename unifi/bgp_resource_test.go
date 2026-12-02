@@ -415,6 +415,27 @@ func Test_bgpResource_ImportState(t *testing.T) {
 		}
 	})
 
+	t.Run("string import by UUID id keeps passthrough behavior", func(t *testing.T) {
+		resp := bgpImportStateResponse(t)
+		const uuid = "864031f8-6747-498b-9509-7fb704a144a4"
+		r.ImportState(ctx, fwresource.ImportStateRequest{ID: uuid}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected error: %v", resp.Diagnostics)
+		}
+
+		var id types.String
+		resp.Diagnostics.Append(resp.State.GetAttribute(ctx, path.Root("id"), &id)...)
+		if id.ValueString() != uuid {
+			t.Errorf("state id = %q, want the import id", id.ValueString())
+		}
+
+		var site types.String
+		resp.Diagnostics.Append(resp.State.GetAttribute(ctx, path.Root("site"), &site)...)
+		if !site.IsNull() {
+			t.Errorf("state site = %v, want null (provider default site)", site)
+		}
+	})
+
 	t.Run("identity import", func(t *testing.T) {
 		resp := bgpImportStateResponse(t)
 		r.ImportState(ctx, fwresource.ImportStateRequest{

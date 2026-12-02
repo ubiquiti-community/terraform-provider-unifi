@@ -224,6 +224,7 @@ type vpnServerResourceModel struct {
 	Enabled         types.Bool           `tfsdk:"enabled"`
 	Subnet          cidrtypes.IPv4Prefix `tfsdk:"subnet"`
 	SubnetIPv6      cidrtypes.IPv6Prefix `tfsdk:"subnet_ipv6"`
+	ClientAddress   types.String         `tfsdk:"client_address"`
 	DNS             types.Object         `tfsdk:"dns"`
 	WAN             types.Object         `tfsdk:"wan"`
 	RADIUSProfileID types.String         `tfsdk:"radiusprofile_id"`
@@ -278,7 +279,11 @@ func (r *vpnServerResource) Schema(
 	resp *resource.SchemaResponse,
 ) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "`unifi_vpn_server` manages VPN server configurations (WireGuard, L2TP, or OpenVPN) in the UniFi controller.",
+		MarkdownDescription: "`unifi_vpn_server` manages VPN server configurations (WireGuard, L2TP, or OpenVPN) in the UniFi controller.\n\n" +
+			"A server is created with its \"Advanced\" settings in the UI on Manual. An update leaves Auto or " +
+			"Manual as the controller has it, unless it changes what that section holds (`subnet`, " +
+			"`subnet_ipv6`, `dns`, `wan`) or the server's type: the UI sets those in Manual only, so such " +
+			"an update switches the server to Manual.",
 		// Version history:
 		//   0: initial schema (flat openvpn.{ca,server,shared_client}_{crt,key}).
 		//   1: the certificate/key pairs are nested objects. See UpgradeState.
@@ -333,6 +338,17 @@ func (r *vpnServerResource) Schema(
 				CustomType: cidrtypes.IPv6PrefixType{},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"client_address": schema.StringAttribute{
+				MarkdownDescription: "Host name or IP address that client configurations generated " +
+					"by the controller use as the server endpoint instead of the WAN address: " +
+					"the UI's \"Alternate Address for Clients\" (e.g., `vpn.example.com`). " +
+					"Must be an IPv4 address, IPv6 address or fully qualified domain name. " +
+					"Leave unset to use the WAN address.",
+				Optional: true,
+				Validators: []validator.String{
+					validators.HostOrIPValidator(),
 				},
 			},
 			"dns": schema.SingleNestedAttribute{
@@ -824,6 +840,17 @@ func (r *vpnServerResource) Read(
 	if lookupID != "" {
 		network, err = r.client.GetNetwork(ctx, site, lookupID)
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					vpnServerIdentityModel{
+						ID:   types.StringValue(lookupID),
+						Site: types.StringValue(site),
+					},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading VPN Server",
 				"Could not read VPN server ID "+lookupID+": "+err.Error(),
@@ -833,6 +860,14 @@ func (r *vpnServerResource) Read(
 	} else {
 		network, err = r.client.GetNetworkByName(ctx, site, data.Name.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					vpnServerIdentityModel{ID: types.StringNull(), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading VPN Server",
 				"Could not read VPN server name "+data.Name.ValueString()+": "+err.Error(),
@@ -905,6 +940,7 @@ func (r *vpnServerResource) Update(
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	network.SettingPreference = vpnServerUpdateSettingPreference(&data, &priorState)
 	sendWO, d := vpnServerSendPrivateKeyWO(ctx, &data, &priorState)
 	resp.Diagnostics.Append(d...)
 	if resp.Diagnostics.HasError() {
@@ -1071,6 +1107,10 @@ func (r *vpnServerResource) modelToNetwork(
 		IPV6Subnet:        model.SubnetIPv6.ValueStringPointer(),
 		SettingPreference: new("manual"),
 	}
+	if v := model.ClientAddress.ValueString(); v != "" {
+		network.VPNClientConfigurationRemoteIPOverrideEnabled = true
+		network.VPNClientConfigurationRemoteIPOverride = &v
+	}
 
 	// Determine VPN type from which nested block is configured
 	hasWireguard := !model.Wireguard.IsNull() && !model.Wireguard.IsUnknown()
@@ -1234,6 +1274,24 @@ func vpnServerCreateDefaults(network *unifi.Network) {
 	}
 }
 
+// vpnServerUpdateSettingPreference is the setting_preference an update sends:
+// "manual" when it changes what the UI's "Advanced" section of the server holds
+// (listen address and WAN, IPv4 and IPv6 gateway/subnet, DNS) or the server's
+// type, which the UI sets in Manual only; nil otherwise, so the controller
+// keeps Auto or Manual as it is. A create always sends "manual" (modelToNetwork).
+func vpnServerUpdateSettingPreference(plan, prior *vpnServerResourceModel) *string {
+	if plan.Subnet.Equal(prior.Subnet) &&
+		plan.SubnetIPv6.Equal(prior.SubnetIPv6) &&
+		plan.DNS.Equal(prior.DNS) &&
+		plan.WAN.Equal(prior.WAN) &&
+		plan.Wireguard.IsNull() == prior.Wireguard.IsNull() &&
+		plan.L2TP.IsNull() == prior.L2TP.IsNull() &&
+		plan.OpenVPN.IsNull() == prior.OpenVPN.IsNull() {
+		return nil
+	}
+	return new("manual")
+}
+
 // networkToModel converts from unifi.Network to Terraform model.
 func (r *vpnServerResource) networkToModel(
 	ctx context.Context,
@@ -1257,6 +1315,13 @@ func (r *vpnServerResource) networkToModel(
 		model.SubnetIPv6 = cidrtypes.NewIPv6PrefixValue(*network.IPV6Subnet)
 	} else {
 		model.SubnetIPv6 = cidrtypes.NewIPv6PrefixNull()
+	}
+	if v := network.VPNClientConfigurationRemoteIPOverride; network.VPNClientConfigurationRemoteIPOverrideEnabled &&
+		v != nil &&
+		*v != "" {
+		model.ClientAddress = types.StringValue(*v)
+	} else {
+		model.ClientAddress = types.StringNull()
 	}
 
 	// Build DNS nested object

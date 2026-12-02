@@ -65,6 +65,7 @@ func TestReconcilePortOverrides_ExcludedNetworkIDsDuplicate(t *testing.T) {
 		[]unifi.DevicePortOverrides{
 			{PortIDX: ptrInt64(5), ExcludedNetworkIDs: []string{"net-b", "net-a", "net-b"}},
 		},
+		nil,
 	)
 	if diags.HasError() {
 		t.Fatalf("reconcilePortOverrides errored: %v", diags)
