@@ -158,3 +158,53 @@ func Test_qosProfileMode_smpteOnPortOverrideOnly(t *testing.T) {
 		t.Errorf("port profile qos_profile.mode accepts smpte_st2110")
 	}
 }
+
+// egress_rate_limit.kbps is Optional+Computed: left out of the configuration it
+// is Unknown in the plan. It must stay off the wire, since the controller
+// rejects egress_rate_limit_kbps: 0 with api.err.InvalidPayload (#763).
+func Test_portOverrideModelToAPI_egressRateLimitKbpsUnknown(t *testing.T) {
+	ctx := context.Background()
+	model, d := apiPortOverrideToModel(unifi.DevicePortOverrides{PortIDX: ptrInt64(7)})
+	if d.HasError() {
+		t.Fatalf("apiPortOverrideToModel: %v", d)
+	}
+
+	for name, tc := range map[string]struct {
+		kbps     types.Int64
+		wantKbps string
+	}{
+		"unknown": {kbps: types.Int64Unknown()},
+		"null":    {kbps: types.Int64Null()},
+		"set":     {kbps: types.Int64Value(1500), wantKbps: "1500"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			erl, d := types.ObjectValueFrom(ctx, portEgressRateLimitAttrTypes(), portEgressRateLimitModel{
+				Enabled: types.BoolValue(false),
+				Kbps:    tc.kbps,
+			})
+			if d.HasError() {
+				t.Fatalf("ObjectValueFrom: %v", d)
+			}
+			model.EgressRateLimit = erl
+
+			po, d := portOverrideModelToAPI(ctx, model)
+			if d.HasError() {
+				t.Fatalf("portOverrideModelToAPI: %v", d)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal([]byte(mustJSON(t, po)), &wire); err != nil {
+				t.Fatal(err)
+			}
+			got, present := wire["egress_rate_limit_kbps"]
+			if tc.wantKbps == "" {
+				if present {
+					t.Errorf("egress_rate_limit_kbps sent as %v, want it absent", got)
+				}
+				return
+			}
+			if !present || mustJSON(t, got) != tc.wantKbps {
+				t.Errorf("egress_rate_limit_kbps = %v, want %s", got, tc.wantKbps)
+			}
+		})
+	}
+}

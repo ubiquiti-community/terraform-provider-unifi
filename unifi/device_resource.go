@@ -3577,9 +3577,10 @@ func portOverrideModelToAPI(
 		model.EgressRateLimit,
 	); ok {
 		po.EgressRateLimitKbpsEnabled = util.ConvertBoolToAPIValue(erl.Enabled)
-		if !erl.Kbps.IsNull() {
-			po.EgressRateLimitKbps = erl.Kbps.ValueInt64Pointer()
-		}
+		// kbps is Optional+Computed with no plan modifier, so it is Unknown
+		// (not Null) when left out of the configuration. Writing the zero value
+		// the pointer would carry makes the controller answer 400 (#763).
+		po.EgressRateLimitKbps = int64PointerIfKnown(erl.Kbps)
 	} else {
 		diags.Append(d...)
 	}
