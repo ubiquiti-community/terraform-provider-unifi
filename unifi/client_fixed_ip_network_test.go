@@ -72,10 +72,12 @@ func TestClientMergeClient_FixedIPNetwork(t *testing.T) {
 	r := &clientResource{}
 	existing := &unifi.Client{MAC: "02:00:00:00:00:02", NetworkID: "net-old"}
 
-	if got := r.mergeClient(existing, &unifi.Client{NetworkID: "net-new"}).NetworkID; got != "net-new" {
+	got := r.mergeClient(existing, &unifi.Client{NetworkID: "net-new"}).NetworkID
+	if got != "net-new" {
 		t.Errorf("planned network: got %q, want net-new", got)
 	}
-	if got := r.mergeClient(existing, &unifi.Client{}).NetworkID; got != "net-old" {
+	got = r.mergeClient(existing, &unifi.Client{}).NetworkID
+	if got != "net-old" {
 		t.Errorf("no planned network: got %q, want the existing net-old", got)
 	}
 }
