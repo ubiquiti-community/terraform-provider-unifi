@@ -41,6 +41,7 @@ type clientDataSourceModel struct {
 	FixedIP        iptypes.IPv4Address `tfsdk:"fixed_ip"`
 	FixedApMAC     hwtypes.MACAddress  `tfsdk:"fixed_ap_mac"`
 	NetworkID      types.String        `tfsdk:"network_id"`
+	FixedIPNetwork types.String        `tfsdk:"fixed_ip_network_id"`
 	Groups         types.List          `tfsdk:"groups"`
 	Blocked        types.Bool          `tfsdk:"blocked"`
 	LocalDNSRecord types.String        `tfsdk:"local_dns_record"`
@@ -125,6 +126,10 @@ func (d *clientDataSource) Schema(
 			},
 			"network_id": schema.StringAttribute{
 				MarkdownDescription: "The network ID for this client.",
+				Computed:            true,
+			},
+			"fixed_ip_network_id": schema.StringAttribute{
+				MarkdownDescription: "The ID of the network the fixed IP reservation belongs to.",
 				Computed:            true,
 			},
 			"groups": schema.ListAttribute{
@@ -284,6 +289,8 @@ func (d *clientDataSource) Read(
 	} else {
 		state.NetworkID = types.StringNull()
 	}
+
+	state.FixedIPNetwork = util.StringValueOrNull(client.NetworkID)
 
 	// Resolve NetworkMembersGroupIDs to tag names
 	if len(client.NetworkMembersGroupIDs) > 0 {
