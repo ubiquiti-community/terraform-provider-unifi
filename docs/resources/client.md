@@ -51,6 +51,7 @@ resource "unifi_client" "test" {
 - `display_name` (String) The display name of the client.
 - `fixed_ap_mac` (String) The MAC address of the access point to which this client should be fixed. Read as null while AP pinning is disabled.
 - `fixed_ip` (String) A fixed IPv4 address for this client. Set to an empty string to clear a previously assigned fixed IP.
+- `fixed_ip_network_id` (String) ID of the network the fixed IP reservation belongs to (the `network_id` the controller stores next to `fixed_ip`). It is distinct from `network_id`, which is the network override. Read as null while the controller has none. The controller API omits an empty value, so once set the ID cannot be cleared through the provider; change it to another network ID instead.
 - `groups` (List of String) List of network members group names for this client.
 - `local_dns_record` (String) Specifies the local DNS record for this client.
 - `name` (String) The name of the client.
