@@ -377,7 +377,8 @@ func (r *portProfileResource) Schema(
 					"`customize` requires a native network that carries a VLAN id, unless " +
 					"`tagged_vlan_mgmt` is `custom`: otherwise the controller silently stores " +
 					"`all` for a profile whose native network is untagged, which the provider " +
-					"rejects at plan time rather than letting the apply leave the resource tainted.",
+					"rejects at plan time rather than letting the apply leave the resource tainted. " +
+					"An unchanged imported profile is allowed because no write is planned.",
 				Optional: true,
 				Computed: true,
 				Validators: []validator.String{
@@ -1016,6 +1017,12 @@ func (r *portProfileResource) ModifyPlan(
 	planDefaultOnCreate(ctx, req, resp, path.Root("lldpmed").AtName("enabled"),
 		types.BoolValue(true), hasPrior)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// A refreshed, unchanged legacy profile requires no write. Keep the guard
+	// for creates and updates, where the controller can rewrite customize.
+	if hasPrior && req.Plan.Raw.Equal(req.State.Raw) {
 		return
 	}
 
