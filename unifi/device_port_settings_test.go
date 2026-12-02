@@ -178,10 +178,14 @@ func Test_portOverrideModelToAPI_egressRateLimitKbpsUnknown(t *testing.T) {
 		"set":     {kbps: types.Int64Value(1500), wantKbps: "1500"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			erl, d := types.ObjectValueFrom(ctx, portEgressRateLimitAttrTypes(), portEgressRateLimitModel{
-				Enabled: types.BoolValue(false),
-				Kbps:    tc.kbps,
-			})
+			erl, d := types.ObjectValueFrom(
+				ctx,
+				portEgressRateLimitAttrTypes(),
+				portEgressRateLimitModel{
+					Enabled: types.BoolValue(false),
+					Kbps:    tc.kbps,
+				},
+			)
 			if d.HasError() {
 				t.Fatalf("ObjectValueFrom: %v", d)
 			}
