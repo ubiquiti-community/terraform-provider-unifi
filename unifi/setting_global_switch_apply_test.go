@@ -79,14 +79,6 @@ func globalSwitchConfig(set map[string]attr.Value) attr.Value {
 	return types.ObjectValueMust(globalSwitchAttrTypes, attrs)
 }
 
-func stringList(items ...string) attr.Value {
-	elems := make([]attr.Value, len(items))
-	for i, s := range items {
-		elems[i] = types.StringValue(s)
-	}
-	return types.ListValueMust(types.StringType, elems)
-}
-
 // TestSettingGlobalSwitchApplyCycles runs each global_switch configuration
 // through plan, Update, refresh and a second plan against an adopted site, and
 // checks what reaches the controller. acl_device_isolation is absent from a
