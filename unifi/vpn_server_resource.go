@@ -278,7 +278,11 @@ func (r *vpnServerResource) Schema(
 	resp *resource.SchemaResponse,
 ) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "`unifi_vpn_server` manages VPN server configurations (WireGuard, L2TP, or OpenVPN) in the UniFi controller.",
+		MarkdownDescription: "`unifi_vpn_server` manages VPN server configurations (WireGuard, L2TP, or OpenVPN) in the UniFi controller.\n\n" +
+			"A server is created with its \"Advanced\" settings in the UI on Manual. An update leaves Auto or " +
+			"Manual as the controller has it, unless it changes what that section holds (`subnet`, " +
+			"`subnet_ipv6`, `dns`, `wan`) or the server's type: the UI sets those in Manual only, so such " +
+			"an update switches the server to Manual.",
 		// Version history:
 		//   0: initial schema (flat openvpn.{ca,server,shared_client}_{crt,key}).
 		//   1: the certificate/key pairs are nested objects. See UpgradeState.
@@ -924,6 +928,7 @@ func (r *vpnServerResource) Update(
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	network.SettingPreference = vpnServerUpdateSettingPreference(&data, &priorState)
 	sendWO, d := vpnServerSendPrivateKeyWO(ctx, &data, &priorState)
 	resp.Diagnostics.Append(d...)
 	if resp.Diagnostics.HasError() {
@@ -1251,6 +1256,24 @@ func vpnServerCreateDefaults(network *unifi.Network) {
 			network.LocalPort = new(int64(1194))
 		}
 	}
+}
+
+// vpnServerUpdateSettingPreference is the setting_preference an update sends:
+// "manual" when it changes what the UI's "Advanced" section of the server holds
+// (listen address and WAN, IPv4 and IPv6 gateway/subnet, DNS) or the server's
+// type, which the UI sets in Manual only; nil otherwise, so the controller
+// keeps Auto or Manual as it is. A create always sends "manual" (modelToNetwork).
+func vpnServerUpdateSettingPreference(plan, prior *vpnServerResourceModel) *string {
+	if plan.Subnet.Equal(prior.Subnet) &&
+		plan.SubnetIPv6.Equal(prior.SubnetIPv6) &&
+		plan.DNS.Equal(prior.DNS) &&
+		plan.WAN.Equal(prior.WAN) &&
+		plan.Wireguard.IsNull() == prior.Wireguard.IsNull() &&
+		plan.L2TP.IsNull() == prior.L2TP.IsNull() &&
+		plan.OpenVPN.IsNull() == prior.OpenVPN.IsNull() {
+		return nil
+	}
+	return new("manual")
 }
 
 // networkToModel converts from unifi.Network to Terraform model.
