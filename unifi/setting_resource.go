@@ -4593,7 +4593,13 @@ func (r *settingResource) mgmtSettingToModel(
 			Keys:     types.ListNull(sshKeyType),
 		}
 		if !planSSH.Username.IsNull() && !planSSH.Username.IsUnknown() {
-			ssh.Username = util.StringValueOrNull(setting.SSHUsername)
+			// A configured empty username is read back as empty, not null: the
+			// plan holds "" and a null would differ from it.
+			if setting.SSHUsername == "" && planSSH.Username.ValueString() == "" {
+				ssh.Username = types.StringValue("")
+			} else {
+				ssh.Username = util.StringValueOrNull(setting.SSHUsername)
+			}
 		}
 
 		// The controller never returns the plaintext SSH password (only
@@ -4611,6 +4617,12 @@ func (r *settingResource) mgmtSettingToModel(
 				})
 			}
 			ssh.Keys, _ = types.ListValueFrom(ctx, sshKeyType, sshKeys)
+		} else if !planSSH.Keys.IsNull() && !planSSH.Keys.IsUnknown() &&
+			len(planSSH.Keys.Elements()) == 0 {
+			// A configured empty list is read back as empty when the controller
+			// holds no key, not as null: the plan holds [] and a null would
+			// differ from it.
+			ssh.Keys = types.ListValueMust(sshKeyType, []attr.Value{})
 		}
 		model.SSH, _ = types.ObjectValueFrom(ctx, mgmtSSHAttrTypes, ssh)
 	} else {
