@@ -1006,12 +1006,14 @@ func (r *networkResource) Schema(
 						MarkdownDescription: "Specifies the DHCP lease time, as a Go duration " +
 							"string (e.g. `24h`, `86400s`). Defaults to `24h0m0s` when the DHCP " +
 							"server is first configured; an existing network keeps the " +
-							"controller's lease time (#544).",
+							"controller's lease time (#544), and one stored without a lease " +
+							"time (the built-in Default LAN on some controllers) stays " +
+							"without one (#718).",
 						CustomType: timetypes.GoDurationType{},
 						Optional:   true,
 						Computed:   true,
 						PlanModifiers: []planmodifier.String{
-							planmodifiers.StringDefaultOnCreate("24h0m0s"),
+							planmodifiers.StringDefaultOnCreateKeepNull("24h0m0s"),
 						},
 					},
 					"wins": schema.SingleNestedAttribute{
@@ -1794,6 +1796,14 @@ func (r *networkResource) Read(
 		// Get the network by ID
 		network, err = r.client.GetNetwork(ctx, site, id)
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					networkIdentityModel{ID: types.StringValue(id), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading network",
 				"Could not read network ID "+id+": "+err.Error(),
@@ -1804,6 +1814,14 @@ func (r *networkResource) Read(
 		// Get the network by name
 		network, err = r.client.GetNetworkByName(ctx, site, data.Name.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					networkIdentityModel{ID: types.StringNull(), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading network",
 				"Could not read network name "+data.Name.ValueString()+": "+err.Error(),
