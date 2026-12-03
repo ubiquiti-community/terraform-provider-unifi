@@ -1,3 +1,0 @@
-kind: fix
-body: '**`unifi_setting`: turning on `ips.ips_mode` in an imported setting now also sets `advanced_filtering_preference` to `manual`.** After an import the state holds `advanced_filtering_preference = "disabled"`, and with the preference left out of the configuration the plan kept that value, so the write sent "disabled" and the controller ignored `ips_mode`. The plan now sets "manual" in that case, as it already did for a setting without the preference in state (#709, follow-up to #734, reported by @michformanek)'
-time: 2026-12-03T00:15:00Z

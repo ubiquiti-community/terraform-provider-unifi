@@ -1,3 +1,0 @@
-kind: feature
-body: '**`unifi_wan`: `dns.tertiary` and `dns.quaternary` set the third and fourth IPv4 DNS server.** Both are optional and read from the controller when not set, so an existing WAN plans no change; set one to `""` to clear it. They are sent with the other DNS servers when any of them changes (#790, from #768 by @Josh-Archer)'
-time: 2026-12-03T13:00:00Z
