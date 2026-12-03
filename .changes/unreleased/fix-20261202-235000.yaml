@@ -1,3 +1,0 @@
-kind: fix
-body: '**`unifi_setting`: an empty `mgmt.ssh.keys` or `mgmt.ssh.username` no longer fails an apply with "inconsistent values for sensitive attribute".** A configured `keys = []` or `username = ""` was read back as null when the controller holds no key or no username, so the value after the update differed from the plan, also when the update only changed another section such as `ips` or `usg`. Both now read back as configured (#777, from #724 by @TriplEight)'
-time: 2026-12-02T23:50:00Z
