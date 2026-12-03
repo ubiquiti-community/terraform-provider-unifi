@@ -318,6 +318,11 @@ type firewallPolicyEndpointModel struct {
 	ClientMACs     types.List   `tfsdk:"client_macs"`
 	IPs            types.List   `tfsdk:"ips"`
 	WebDomains     types.List   `tfsdk:"web_domains"`
+	// DPI application and application category IDs, used on a destination when
+	// matching_target is APP or APP_CATEGORY. Null when not configured: the
+	// controller omits them on every other target.
+	AppIDs         types.Set `tfsdk:"app_ids"`
+	AppCategoryIDs types.Set `tfsdk:"app_category_ids"`
 	// Two-letter country codes, used when matching_target is REGION. The
 	// controller only accepts REGION on an external zone, and rejects a write
 	// that leaves the list empty (api.err.EmptyFirewallSourceRegions).
@@ -357,6 +362,8 @@ func (m firewallPolicyEndpointModel) AttributeTypes() map[string]attr.Type {
 		"client_macs":             types.ListType{ElemType: types.StringType},
 		"ips":                     types.ListType{ElemType: types.StringType},
 		"web_domains":             types.ListType{ElemType: types.StringType},
+		"app_ids":                 types.SetType{ElemType: types.Int64Type},
+		"app_category_ids":        types.SetType{ElemType: types.Int64Type},
 		"regions":                 types.ListType{ElemType: types.StringType},
 		"iid":                     types.StringType,
 		"port":                    types.StringType,
@@ -421,12 +428,15 @@ func (r *firewallPolicyResource) Schema(
 		"matching_target": schema.StringAttribute{
 			MarkdownDescription: "What to match: `ANY`, `NETWORK`, `CLIENT`, `IP`, " +
 				"`DEVICE`, `MAC`, `WEB` (domains/FQDN), `REGION` (country codes, " +
-				"set `regions`), or `IID` (IPv6 interface identifier, set `iid`). The " +
+				"set `regions`), `IID` (IPv6 interface identifier, set `iid`), or, on the " +
+				"destination only, `APP` (DPI applications, set `app_ids`) or `APP_CATEGORY` " +
+				"(DPI application categories, set `app_category_ids`). The " +
 				"controller only accepts `REGION` on an external zone.",
 			Required: true,
 			Validators: []validator.String{
 				stringvalidator.OneOf(
 					"ANY", "NETWORK", "CLIENT", "IP", "DEVICE", "MAC", "WEB", "REGION", "IID",
+					"APP", "APP_CATEGORY",
 				),
 			},
 		},
@@ -465,6 +475,25 @@ func (r *firewallPolicyResource) Schema(
 			PlanModifiers: []planmodifier.List{
 				listplanmodifier.UseStateForUnknown(),
 			},
+		},
+		"app_ids": schema.SetAttribute{
+			MarkdownDescription: "DPI application IDs to match. Required when " +
+				"`matching_target` is " +
+				"`APP`, and only valid with it. Only valid on the `destination`. Same attribute " +
+				"as on `unifi_qos_rule`.",
+			Optional:    true,
+			ElementType: types.Int64Type,
+			Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
+		},
+		"app_category_ids": schema.SetAttribute{
+			MarkdownDescription: "DPI application category IDs to match. Required when " +
+				"`matching_target` is `APP_CATEGORY`, and only valid with it. Only valid on the " +
+				"`destination`. Same attribute as on `unifi_qos_rule`. Note: the `APP` payload " +
+				"is confirmed against the UniFi UI, but the `APP_CATEGORY` one is assumed to be " +
+				"an array of numbers by analogy with QoS rules.",
+			Optional:    true,
+			ElementType: types.Int64Type,
+			Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
 		},
 		"regions": schema.ListAttribute{
 			MarkdownDescription: "Two-letter ISO country codes to match (for example " +
@@ -811,7 +840,9 @@ func (r *firewallPolicyResource) Schema(
 				MarkdownDescription: "The source endpoint of the policy.",
 				Required:            true,
 				Attributes:          endpointAttrs,
-				Validators:          []validator.Object{firewallPolicyEndpointValidator{}},
+				Validators: []validator.Object{
+					firewallPolicyEndpointValidator{source: true},
+				},
 			},
 			"destination": schema.SingleNestedAttribute{
 				MarkdownDescription: "The destination endpoint of the policy.",
@@ -1546,6 +1577,8 @@ func endpointModelToDestination(
 	if !m.Regions.IsNull() && !m.Regions.IsUnknown() {
 		diags.Append(m.Regions.ElementsAs(ctx, &ep.Regions, false)...)
 	}
+	ep.AppIDs = int64sFromSet(ctx, m.AppIDs, diags)
+	ep.AppCategoryIDs = int64sFromSet(ctx, m.AppCategoryIDs, diags)
 	return ep
 }
 
@@ -1760,6 +1793,10 @@ func apiSourceToEndpointModel(
 	diags.Append(rd...)
 	m.Regions = regions
 
+	// The controller does not model app targets on a source.
+	m.AppIDs = types.SetNull(types.Int64Type)
+	m.AppCategoryIDs = types.SetNull(types.Int64Type)
+
 	return m
 }
 
@@ -1804,6 +1841,9 @@ func apiDestinationToEndpointModel(
 	regions, rd := types.ListValueFrom(ctx, types.StringType, dst.Regions)
 	diags.Append(rd...)
 	m.Regions = regions
+
+	m.AppIDs = int64SetOrNull(ctx, dst.AppIDs, diags)
+	m.AppCategoryIDs = int64SetOrNull(ctx, dst.AppCategoryIDs, diags)
 
 	return m
 }

@@ -73,10 +73,17 @@ func validFirewallPolicyIID(value string) bool {
 // firewallPolicyEndpointValidator enforces the iid / matching_target pairing
 // on a source or destination: IID requires iid and excludes the attributes of
 // the other targets, and iid / match_opposite_iid are only valid with IID.
-type firewallPolicyEndpointValidator struct{}
+//
+// It also pairs the destination-only APP and APP_CATEGORY targets with their
+// app_ids and app_category_ids; source rejects both targets and both lists.
+type firewallPolicyEndpointValidator struct {
+	// source is set on the source endpoint, which has no app targets.
+	source bool
+}
 
 func (firewallPolicyEndpointValidator) Description(context.Context) string {
-	return "iid is required when matching_target is IID, and iid and " +
+	return "iid is required when matching_target is IID, app_ids and app_category_ids " +
+		"when it is APP and APP_CATEGORY, and iid and " +
 		"match_opposite_iid are only valid with matching_target IID"
 }
 
@@ -84,7 +91,7 @@ func (v firewallPolicyEndpointValidator) MarkdownDescription(ctx context.Context
 	return v.Description(ctx)
 }
 
-func (firewallPolicyEndpointValidator) ValidateObject(
+func (v firewallPolicyEndpointValidator) ValidateObject(
 	_ context.Context,
 	req validator.ObjectRequest,
 	resp *validator.ObjectResponse,
@@ -98,6 +105,8 @@ func (firewallPolicyEndpointValidator) ValidateObject(
 	if !ok || target.IsNull() || target.IsUnknown() {
 		return
 	}
+
+	v.validateAppTargets(req, resp, attrs, target.ValueString())
 
 	iid, _ := attrs["iid"].(basetypes.StringValue)
 	iidSet := !iid.IsNull() && !iid.IsUnknown() && iid.ValueString() != ""
@@ -160,7 +169,88 @@ func firewallPolicyAttrConfigured(v attr.Value) bool {
 		return tv.ValueString() != ""
 	case basetypes.ListValue:
 		return len(tv.Elements()) > 0
+	case basetypes.SetValue:
+		return len(tv.Elements()) > 0
 	default:
 		return true
 	}
+}
+
+// firewallPolicyAppTargets maps each app matching_target to the attribute that
+// carries its IDs.
+var firewallPolicyAppTargets = map[string]string{
+	"APP":          "app_ids",
+	"APP_CATEGORY": "app_category_ids",
+}
+
+// validateAppTargets pairs APP with app_ids and APP_CATEGORY with
+// app_category_ids. The two targets exist on the destination only, and an app
+// list is only valid with its own target.
+func (v firewallPolicyEndpointValidator) validateAppTargets(
+	req validator.ObjectRequest,
+	resp *validator.ObjectResponse,
+	attrs map[string]attr.Value,
+	target string,
+) {
+	own, isApp := firewallPolicyAppTargets[target]
+	if isApp && v.source {
+		resp.Diagnostics.AddAttributeError(
+			req.Path.AtName("matching_target"),
+			"App Target On Source",
+			fmt.Sprintf(`matching_target %q is only valid on the destination.`, target),
+		)
+	}
+	for _, name := range firewallPolicyAppTargets {
+		if !firewallPolicyAttrConfigured(attrs[name]) {
+			continue
+		}
+		switch {
+		case v.source:
+			resp.Diagnostics.AddAttributeError(
+				req.Path.AtName(name),
+				"App Matching On Source",
+				fmt.Sprintf(`%s is only valid on the destination.`, name),
+			)
+		case name != own:
+			resp.Diagnostics.AddAttributeError(
+				req.Path.AtName(name),
+				"App List Without Its Target",
+				fmt.Sprintf(
+					`%s is only valid when matching_target is %q, got %q.`,
+					name, firewallPolicyAppListTarget(name), target,
+				),
+			)
+		}
+	}
+	if !isApp || v.source {
+		return
+	}
+	if ids := attrs[own]; ids != nil && !ids.IsUnknown() &&
+		!firewallPolicyAttrConfigured(ids) {
+		resp.Diagnostics.AddAttributeError(
+			req.Path.AtName(own),
+			"Missing App IDs",
+			fmt.Sprintf(`%s must be set when matching_target is %q.`, own, target),
+		)
+	}
+	for _, name := range firewallPolicyIIDTargetConflicts {
+		if firewallPolicyAttrConfigured(attrs[name]) {
+			resp.Diagnostics.AddAttributeError(
+				req.Path.AtName(name),
+				"Conflicting Matching Target Attribute",
+				fmt.Sprintf(
+					`%s cannot be set when matching_target is %q; use %s.`, name, target, own,
+				),
+			)
+		}
+	}
+}
+
+func firewallPolicyAppListTarget(list string) string {
+	for target, name := range firewallPolicyAppTargets {
+		if name == list {
+			return target
+		}
+	}
+	return ""
 }
