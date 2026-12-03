@@ -310,21 +310,21 @@ func TestSiteToSiteVPNLocalSubnets_wireKeys(t *testing.T) {
 }
 
 func TestStringPtrOrPrevious(t *testing.T) {
+	all, custom := types.StringValue("all"), types.StringValue("custom")
+	null, unknown := types.StringNull(), types.StringUnknown()
+
 	for _, tt := range []struct {
 		name     string
 		got      *string
 		previous types.String
 		want     types.String
 	}{
-		{"controller value wins", unifi.Ptr("custom"), types.StringValue("all"),
-			types.StringValue("custom")},
-		{"controller value, no previous", unifi.Ptr("all"), types.StringNull(),
-			types.StringValue("all")},
-		{"missing keeps the plan", nil, types.StringValue("all"), types.StringValue("all")},
-		{"empty keeps the plan", unifi.Ptr(""), types.StringValue("all"),
-			types.StringValue("all")},
-		{"missing and null stays null", nil, types.StringNull(), types.StringNull()},
-		{"missing and unknown becomes null", nil, types.StringUnknown(), types.StringNull()},
+		{"controller value wins", unifi.Ptr("custom"), all, custom},
+		{"controller value, no previous", unifi.Ptr("all"), null, all},
+		{"missing keeps the plan", nil, all, all},
+		{"empty keeps the plan", unifi.Ptr(""), all, all},
+		{"missing and null stays null", nil, null, null},
+		{"missing and unknown becomes null", nil, unknown, null},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := stringPtrOrPrevious(tt.got, tt.previous); !got.Equal(tt.want) {
