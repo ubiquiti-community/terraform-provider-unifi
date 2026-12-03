@@ -50,3 +50,40 @@ func Test_adoptMigrated(t *testing.T) {
 		})
 	}
 }
+
+func Test_adoptMigrated_triesMatchersInOrder(t *testing.T) {
+	const oldID = "0123456789abcdef01234567"
+	type obj struct{ id, key, value string }
+	first := obj{"864031f8-6747-498b-9509-7fb704a144a4", "key", "a"}
+	second := obj{"cccccccc-0000-0000-0000-000000000000", "key", "b"}
+	byKey := func(o obj) bool { return o.key == "key" }
+	byValue := func(value string) func(obj) bool {
+		return func(o obj) bool { return byKey(o) && o.value == value }
+	}
+	for name, tc := range map[string]struct {
+		candidates []obj
+		value      string
+		want       string
+	}{
+		"stricter matcher picks one of two":      {[]obj{first, second}, "b", second.id},
+		"falls back when the stricter one fails": {[]obj{first}, "z", first.id},
+		"still ambiguous":                        {[]obj{first, second}, "z", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := adoptMigrated(oldID,
+				func() ([]obj, error) { return tc.candidates, nil },
+				func(o obj) string { return o.id },
+				byValue(tc.value), byKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotID := ""
+			if got != nil {
+				gotID = got.id
+			}
+			if gotID != tc.want {
+				t.Errorf("adoptMigrated = %q, want %q", gotID, tc.want)
+			}
+		})
+	}
+}
