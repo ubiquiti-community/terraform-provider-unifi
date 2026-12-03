@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-timetypes/timetypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -34,6 +36,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/ubiquiti-community/go-unifi/unifi"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/util"
@@ -176,6 +179,14 @@ type portOverrideModel struct {
 	Stormctrl                 types.Object `tfsdk:"stormctrl"`
 	StpEdgeState              types.String `tfsdk:"stp_edge_state"`
 	StpPortMode               types.Bool   `tfsdk:"stp_port_mode"`
+	STPBPDUGuardEnabled       types.Bool   `tfsdk:"stp_bpdu_guard_enabled"`
+	STPUplink                 types.Bool   `tfsdk:"stp_uplink"`
+	MulticastRouterMode       types.String `tfsdk:"multicast_router_mode"`
+	EEEEnabled                types.Bool   `tfsdk:"eee_enabled"`
+	LinkDebounce              types.Object `tfsdk:"link_debounce"`
+	StablePortEnabled         types.Bool   `tfsdk:"stable_port_enabled"`
+	PTPEnabled                types.Bool   `tfsdk:"precision_time_protocol_enabled"`
+	QOSProfile                types.Object `tfsdk:"qos_profile"`
 	TaggedNetworkIDs          types.Set    `tfsdk:"tagged_networkconf_ids"`
 	TaggedVLANMgmt            types.String `tfsdk:"tagged_vlan_mgmt"`
 	VoiceNetworkID            types.String `tfsdk:"voice_networkconf_id"`
@@ -1105,12 +1116,59 @@ func (r *deviceResource) UpgradeState(
 			util.SetDurationField(state, "lcm_idle_timeout", time.Second)
 			util.EachObject(state, "port_override", func(pm map[string]any) {
 				util.SetDurationField(pm, "dot1x_idle_timeout", time.Second)
+				dropUnsetPortFlags(pm)
 			})
 		}),
 		// v1 already stores durations as strings; only the List->Set change
 		// applies, which reconcileType handles against the current schema type.
 		1: upgrader(func(map[string]any) {}),
 		2: upgrader(func(map[string]any) {}),
+	}
+}
+
+// v0PortFlags are the Optional+Computed booleans of a port_override in schema
+// version 0, under their flat v0 names.
+var v0PortFlags = []string{
+	"autoneg",
+	"egress_rate_limit_kbps_enabled",
+	"flow_control_enabled",
+	"full_duplex",
+	"isolation",
+	"lldpmed_enabled",
+	"lldpmed_notify_enabled",
+	"port_keepalive_enabled",
+	"port_security_enabled",
+	"stormctrl_bcast_enabled",
+	"stormctrl_mcast_enabled",
+	"stormctrl_ucast_enabled",
+	"stp_port_mode",
+}
+
+// dropUnsetPortFlags removes the `false` flags from a v0 port_override.
+//
+// Up to v0.41 a Read copied every flag of a declared port from the
+// controller, which leaves a flag it does not override out of port_overrides,
+// so a v0 element can hold `false` for each one the configuration never
+// mentions. Later versions keep an unset flag null, and the upgraded element
+// has to look the same or it no longer lines up with its block:
+//
+//   - a nested group of such flags (`lldpmed = { enabled = false, … }`) is an
+//     object where the configuration has null, so Terraform no longer pairs
+//     the element with its block. Every plan then removes and re-adds every
+//     override with its computed attributes unknown, and the apply ends in
+//     "Provider returned invalid result object after apply";
+//   - any leftover value makes the planned element differ from the block, and
+//     the framework then applies op_mode's default over a configured
+//     `aggregate`, so the plan turns every LAG port into `switch`.
+//
+// A flag the configuration does set to `false` is dropped as well: the first
+// plan shows it as a change and the apply sends it again. `true` is never the
+// unset value, so it is kept.
+func dropUnsetPortFlags(po map[string]any) {
+	for _, key := range v0PortFlags {
+		if set, ok := po[key].(bool); ok && !set {
+			delete(po, key)
+		}
 	}
 }
 
@@ -1351,10 +1409,59 @@ func devicePortOverrideAttributes() map[string]schema.Attribute {
 			Optional:    true,
 			Computed:    true,
 		},
+		"stp_bpdu_guard_enabled": schema.BoolAttribute{
+			Description: "Enable BPDU Guard: the switch shuts the port down if it receives STP BPDUs (a " +
+				"switch behind it), and the port stays down until it is re-enabled by hand. For ports " +
+				"facing end devices. Taken from the controller when not set.",
+			Optional: true,
+			Computed: true,
+		},
+		"stp_uplink": schema.BoolAttribute{
+			Description: "Mark the port as the preferred STP uplink (the UI's STP Uplink): on a non-root " +
+				"switch, the port STP keeps forwarding when it blocks redundant paths. Taken from the " +
+				"controller when not set.",
+			Optional: true,
+			Computed: true,
+		},
+		"multicast_router_mode": schema.StringAttribute{
+			Description: "Multicast router port mode: `NONE`, `ALL` (a multicast router port on every " +
+				"network of the port) or `CUSTOM` (on the networks in `multicast_router_networkconf_ids`, " +
+				"each of which needs IGMP snooping). Only managed when set: leaving it unset keeps the " +
+				"port's current value; once set, use `NONE` to turn it off.",
+			Optional: true,
+			Validators: []validator.String{
+				stringvalidator.OneOf("ALL", "CUSTOM", "NONE"),
+			},
+		},
+		"eee_enabled": schema.BoolAttribute{
+			Description: "Enable Energy Efficient Ethernet (802.3az) on the port, where the switch " +
+				"supports it. Taken from the controller when not set.",
+			Optional: true,
+			Computed: true,
+		},
+		"link_debounce": devicePortLinkDebounceSchema(),
+		"stable_port_enabled": schema.BoolAttribute{
+			Description: "The controller's `stable_port_enabled` setting. Taken from the controller " +
+				"when not set.",
+			Optional: true,
+			Computed: true,
+		},
+		"precision_time_protocol_enabled": schema.BoolAttribute{
+			Description: "Enable Precision Time Protocol (PTP) on the port, on a switch that supports " +
+				"PTP and has it enabled. Taken from the controller when not set.",
+			Optional: true,
+			Computed: true,
+		},
+		"qos_profile": devicePortQOSProfileSchema(),
 		"tagged_networkconf_ids": schema.SetAttribute{
-			Description: "Set of network IDs to tag on this port (the UI's Tagged VLAN Management \"Custom\" selection; pair with `tagged_vlan_mgmt = \"custom\"`). Only managed when set: leaving it unset keeps the port's current tagged networks, and an empty set clears them.",
+			Description: "Set of network IDs to tag on this port (the UI's Tagged VLAN Management \"Custom\" selection; pair with `tagged_vlan_mgmt = \"custom\"`). Only managed when set: leaving it unset keeps the port's current tagged networks, and an empty set clears them. The controller (checked on UniFi Network 9.5, 10.0 and 11.0) stores no tagged list and tags every network that is not in `excluded_networkconf_ids`, so the provider writes the other networks of the site, except the port's native network, as excluded, and reads the tagged networks back from that list; a network added to the site later shows up as drift. Conflicts with `excluded_networkconf_ids`.",
 			Optional:    true,
 			ElementType: types.StringType,
+			Validators: []validator.Set{
+				setvalidator.ConflictsWith(
+					path.MatchRelative().AtParent().AtName("excluded_networkconf_ids"),
+				),
+			},
 		},
 		"tagged_vlan_mgmt": schema.StringAttribute{
 			Description: "Tagged VLAN management.",
@@ -1583,7 +1690,10 @@ func (r *deviceResource) Create(
 	// only manage a subset (e.g. 27). Terraform's post-apply consistency check
 	// requires the set length to match the plan. On subsequent Read, the full
 	// port state will be loaded, which may cause a one-time update on next apply.
-	plan.PortOverride = plannedPortOverride
+	plan.PortOverride = resolvePlannedPortOverrides(ctx, &resp.Diagnostics, plannedPortOverride)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// Keep the practitioner's declared radio_table shape (count/order/declared
 	// values); resolve only the sub-fields they left undeclared from the
@@ -1710,10 +1820,19 @@ func (r *deviceResource) Read(
 	if priorPortOverride.IsNull() || priorPortOverride.IsUnknown() {
 		state.PortOverride = priorPortOverride
 	} else {
+		var taggable []string
+		if portOverridesSetTagged(ctx, priorPortOverride) {
+			var err error
+			if taggable, err = taggableNetworkIDs(ctx, r.client, site); err != nil {
+				resp.Diagnostics.AddError("Error Reading Device", err.Error())
+				return
+			}
+		}
 		reconciled, reconcileDiags := r.reconcilePortOverrides(
 			ctx,
 			priorPortOverride,
 			device.PortOverrides,
+			taggable,
 		)
 		resp.Diagnostics.Append(reconcileDiags...)
 		if !resp.Diagnostics.HasError() {
@@ -1846,7 +1965,10 @@ func (r *deviceResource) Update(
 	}
 
 	// Restore port_override from plan (API returns all ports, plan has subset)
-	plan.PortOverride = plannedPortOverride
+	plan.PortOverride = resolvePlannedPortOverrides(ctx, &resp.Diagnostics, plannedPortOverride)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// Keep the practitioner's declared radio_table shape (count/order/declared
 	// values); resolve only the sub-fields they left undeclared from the
@@ -2251,6 +2373,16 @@ func (r *deviceResource) updateDevice(
 		mergeRadioTableFromDevice(deviceReq.RadioTable, currentDevice.RadioTable)
 	}
 
+	if slices.ContainsFunc(deviceReq.PortOverrides, func(po unifi.DevicePortOverrides) bool {
+		return po.TaggedNetworkIDs != nil
+	}) {
+		taggable, err := taggableNetworkIDs(ctx, r.client, site)
+		if err != nil {
+			diags.AddError("Error Updating Device", err.Error())
+			return diags
+		}
+		excludeUntaggedNetworks(currentDevice.PortOverrides, deviceReq.PortOverrides, taggable)
+	}
 	portOverrides := resolvePortOverridesForUpdate(currentDevice, deviceReq)
 
 	minimalDevice := buildMinimalUpdateDevice(deviceReq, currentDevice, portOverrides)
@@ -2681,20 +2813,42 @@ func carryUnwritableFields(
 		declared.StpEdgeState = current.StpEdgeState
 	}
 
-	declared.EeeEnabled = current.EeeEnabled
+	// The port settings below are configurable, but only managed when set, the
+	// same way: a declared entry leaves an unset one nil (or ""), and the
+	// controller's value is kept.
+	if declared.StpBpduGuardEnabled == nil {
+		declared.StpBpduGuardEnabled = current.StpBpduGuardEnabled
+	}
+	if declared.StpUplink == nil {
+		declared.StpUplink = current.StpUplink
+	}
+	if declared.MulticastRouterMode == "" {
+		declared.MulticastRouterMode = current.MulticastRouterMode
+	}
+	if declared.EeeEnabled == nil {
+		declared.EeeEnabled = current.EeeEnabled
+	}
+	if declared.LinkDebounce == nil {
+		declared.LinkDebounce = current.LinkDebounce
+	}
+	if declared.LinkDebounceAuto == nil {
+		declared.LinkDebounceAuto = current.LinkDebounceAuto
+	}
+	if declared.StablePortEnabled == nil {
+		declared.StablePortEnabled = current.StablePortEnabled
+	}
+	if declared.PrecisionTimeProtocolEnabled == nil {
+		declared.PrecisionTimeProtocolEnabled = current.PrecisionTimeProtocolEnabled
+	}
+	if declared.QOSProfile == nil {
+		declared.QOSProfile = current.QOSProfile
+	}
+
 	declared.LdMode = current.LdMode
 	declared.LdStatus = current.LdStatus
-	declared.LinkDebounce = current.LinkDebounce
-	declared.LinkDebounceAuto = current.LinkDebounceAuto
-	declared.MulticastRouterMode = current.MulticastRouterMode
-	declared.PrecisionTimeProtocolEnabled = current.PrecisionTimeProtocolEnabled
-	declared.QOSProfile = current.QOSProfile
 	declared.RoutedNetworkID = current.RoutedNetworkID
 	declared.SdWANUnderlayPort = current.SdWANUnderlayPort
 	declared.SdWANUnderlayPortNetworkID = current.SdWANUnderlayPortNetworkID
-	declared.StablePortEnabled = current.StablePortEnabled
-	declared.StpBpduGuardEnabled = current.StpBpduGuardEnabled
-	declared.StpUplink = current.StpUplink
 	declared.TrustedPortMAC = current.TrustedPortMAC
 	declared.UnitID = current.UnitID
 	return declared
@@ -2819,6 +2973,7 @@ func mergePortOverridesByIndex(
 func reconcilePortOverride(
 	pm portOverrideModel,
 	apiPO unifi.DevicePortOverrides,
+	taggable []string,
 ) (portOverrideModel, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
@@ -2858,22 +3013,12 @@ func reconcilePortOverride(
 		}
 	}
 	if !pm.ExcludedNetworkIDs.IsNull() {
-		if len(apiPO.ExcludedNetworkIDs) > 0 {
-			sorted := make([]string, len(apiPO.ExcludedNetworkIDs))
-			copy(sorted, apiPO.ExcludedNetworkIDs)
-			sort.Strings(sorted)
-			vals := make([]attr.Value, len(sorted))
-			for i, id := range sorted {
-				vals[i] = types.StringValue(id)
-			}
-			setVal, setDiags := types.SetValue(types.StringType, vals)
-			diags.Append(setDiags...)
-			updated.ExcludedNetworkIDs = setVal
-		} else {
-			emptySet, setDiags := types.SetValue(types.StringType, []attr.Value{})
-			diags.Append(setDiags...)
-			updated.ExcludedNetworkIDs = emptySet
-		}
+		// The controller can store a network ID twice (a new network is
+		// appended to every Custom-tagged port); stringSetFromAPI drops the
+		// duplicate a set cannot hold.
+		setVal, setDiags := stringSetFromAPI(apiPO.ExcludedNetworkIDs, false)
+		diags.Append(setDiags...)
+		updated.ExcludedNetworkIDs = setVal
 	}
 	if !pm.TaggedNetworkIDs.IsNull() && !pm.TaggedNetworkIDs.IsUnknown() {
 		// Configured: surface the controller's value as a set (order and
@@ -2881,8 +3026,10 @@ func reconcilePortOverride(
 		// list cannot cause a perpetual diff). An empty controller value
 		// reads back as an empty set so `tagged_networkconf_ids = []`
 		// round-trips, and a non-empty config that the controller did not
-		// apply shows up as drift.
-		setVal, setDiags := stringSetFromAPI(apiPO.TaggedNetworkIDs, false)
+		// apply shows up as drift. The controller stores no tagged list, so it
+		// is worked out from the exclusions (taggedNetworksFromAPI); taggable
+		// is nil when the networks of the site were not listed.
+		setVal, setDiags := stringSetFromAPI(taggedNetworksFromAPI(apiPO, taggable), false)
 		diags.Append(setDiags...)
 		updated.TaggedNetworkIDs = setVal
 	}
@@ -2899,6 +3046,26 @@ func reconcilePortOverride(
 		} else {
 			updated.StpEdgeState = types.StringValue(apiPO.StpEdgeState)
 		}
+	}
+	if !pm.MulticastRouterMode.IsNull() && !pm.MulticastRouterMode.IsUnknown() {
+		updated.MulticastRouterMode = util.StringValueOrNull(apiPO.MulticastRouterMode)
+	}
+	if !pm.QOSProfile.IsNull() && !pm.QOSProfile.IsUnknown() {
+		// Configured: the controller's profile, so drift shows. The configured
+		// object is the prior, which keeps an empty policy list.
+		qos, d := portQOSProfileObject(context.Background(), deviceQOSFromAPI(apiPO.QOSProfile),
+			pm.QOSProfile)
+		diags.Append(d...)
+		if q, ok, _ := portQOSProfileFromObject(
+			context.Background(),
+			pm.QOSProfile,
+		); qos.IsNull() && ok &&
+			q.Mode == "" &&
+			len(q.Policies) == 0 {
+			// qos_profile = {} and no profile on the controller: what was asked for.
+			qos = pm.QOSProfile
+		}
+		updated.QOSProfile = qos
 	}
 
 	// The guards above only resolve fields the user explicitly configured.
@@ -2920,6 +3087,7 @@ func (r *deviceResource) reconcilePortOverrides(
 	ctx context.Context,
 	prior types.Set,
 	apiOverrides []unifi.DevicePortOverrides,
+	taggable []string,
 ) (types.Set, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
@@ -2951,7 +3119,7 @@ func (r *deviceResource) reconcilePortOverrides(
 			continue
 		}
 
-		updated, elemDiags := reconcilePortOverride(pm, apiPO)
+		updated, elemDiags := reconcilePortOverride(pm, apiPO, taggable)
 		diags.Append(elemDiags...)
 		if diags.HasError() {
 			return prior, diags
@@ -2975,6 +3143,68 @@ func (r *deviceResource) reconcilePortOverrides(
 		return prior, diags
 	}
 	return setValue, diags
+}
+
+// resolvePlannedPortOverrides returns the planned port_override set with every
+// attribute the plan left unknown set to null.
+//
+// The plan cannot be stored as it is. On a create, and on an update once
+// anything on the device changes, the framework marks the unset
+// Optional+Computed attributes of a port_override unknown wherever the planned
+// element equals its block. That is the case for a block that sets op_mode;
+// one that leaves it out differs from its block by op_mode's default. Stored
+// unresolved, those end the apply in "Provider returned invalid result object
+// after apply", after the write has gone through, and leave a created device
+// tainted.
+//
+// Null, not the controller's value: an element has to stay equal to its block.
+// Read keeps an unset attribute null for the same reason. A value the block
+// does not set makes the next plan miss the block when it looks the element
+// up, and the framework then applies op_mode's default over a configured
+// `aggregate`; a nested group resolved to an object of nulls is not paired
+// with its block at all (#616).
+func resolvePlannedPortOverrides(
+	ctx context.Context,
+	diags *diag.Diagnostics,
+	planned types.Set,
+) types.Set {
+	if planned.IsNull() || planned.IsUnknown() {
+		return planned
+	}
+
+	raw, err := planned.ToTerraformValue(ctx)
+	if err == nil {
+		raw, err = tftypes.Transform(
+			raw,
+			func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
+				if v.IsKnown() {
+					return v, nil
+				}
+				return tftypes.NewValue(v.Type(), nil), nil
+			},
+		)
+	}
+	var resolved attr.Value
+	if err == nil {
+		resolved, err = planned.Type(ctx).ValueFromTerraform(ctx, raw)
+	}
+	if err != nil {
+		diags.AddError(
+			"Error Resolving Port Overrides",
+			fmt.Sprintf("Could not resolve the planned port overrides: %s", err),
+		)
+		return planned
+	}
+
+	set, ok := resolved.(types.Set)
+	if !ok {
+		diags.AddError(
+			"Error Resolving Port Overrides",
+			fmt.Sprintf("Planned port overrides resolved to %T, not a set.", resolved),
+		)
+		return planned
+	}
+	return set
 }
 
 // resolveUnknownPortOverrideAttrs fills any attribute in dst that is still
@@ -3132,6 +3362,12 @@ func apiPortOverrideToModel(po unifi.DevicePortOverrides) (portOverrideModel, di
 	model.Isolation = types.BoolPointerValue(po.Isolation)
 	model.PortKeepaliveEnabled = types.BoolPointerValue(po.PortKeepaliveEnabled)
 	model.StpPortMode = types.BoolPointerValue(po.StpPortMode)
+	model.STPBPDUGuardEnabled = types.BoolPointerValue(po.StpBpduGuardEnabled)
+	model.STPUplink = types.BoolPointerValue(po.StpUplink)
+	model.MulticastRouterMode = util.StringValueOrNull(po.MulticastRouterMode)
+	model.EEEEnabled = types.BoolPointerValue(po.EeeEnabled)
+	model.StablePortEnabled = types.BoolPointerValue(po.StablePortEnabled)
+	model.PTPEnabled = types.BoolPointerValue(po.PrecisionTimeProtocolEnabled)
 
 	// Nested feature groups
 	var d diag.Diagnostics
@@ -3141,6 +3377,11 @@ func apiPortOverrideToModel(po unifi.DevicePortOverrides) (portOverrideModel, di
 		ctx, po.EgressRateLimitKbpsEnabled, po.EgressRateLimitKbps)
 	diags.Append(d...)
 	model.Lldpmed, d = portLldpmedObject(ctx, po.LldpmedEnabled, po.LldpmedNotifyEnabled)
+	diags.Append(d...)
+	model.LinkDebounce, d = portLinkDebounceObject(ctx, po.LinkDebounceAuto, po.LinkDebounce)
+	diags.Append(d...)
+	model.QOSProfile, d = portQOSProfileObject(ctx, deviceQOSFromAPI(po.QOSProfile),
+		types.ObjectNull(portQOSProfileAttrTypes()))
 	diags.Append(d...)
 	model.Stormctrl, d = portStormctrlObject(ctx, portStormctrlAPI{
 		Type:         po.StormctrlType,
@@ -3185,23 +3426,13 @@ func apiPortOverrideToModel(po unifi.DevicePortOverrides) (portOverrideModel, di
 		model.AggregateMembers = listVal
 	}
 
-	if len(po.ExcludedNetworkIDs) == 0 {
-		model.ExcludedNetworkIDs = types.SetNull(types.StringType)
-	} else {
-		sortedExcluded := make([]string, len(po.ExcludedNetworkIDs))
-		copy(sortedExcluded, po.ExcludedNetworkIDs)
-		sort.Strings(sortedExcluded)
-		excludedValues := make([]attr.Value, 0, len(sortedExcluded))
-		for _, id := range sortedExcluded {
-			excludedValues = append(excludedValues, types.StringValue(id))
-		}
-		setVal, setDiags := types.SetValue(types.StringType, excludedValues)
-		diags.Append(setDiags...)
-		if diags.HasError() {
-			return model, diags
-		}
-		model.ExcludedNetworkIDs = setVal
+	// Duplicates from the controller are dropped (see reconcilePortOverride).
+	excludedSet, excludedDiags := stringSetFromAPI(po.ExcludedNetworkIDs, true)
+	diags.Append(excludedDiags...)
+	if diags.HasError() {
+		return model, diags
 	}
+	model.ExcludedNetworkIDs = excludedSet
 
 	// #235: this must always be a typed value. Leaving it as the zero-value
 	// types.Set makes ObjectValueFrom fail with a "!!! MISSING TYPE !!!" Value
@@ -3213,20 +3444,12 @@ func apiPortOverrideToModel(po unifi.DevicePortOverrides) (portOverrideModel, di
 	}
 	model.TaggedNetworkIDs = taggedSet
 
-	if len(po.MulticastRouterNetworkIDs) == 0 {
-		model.MulticastRouterNetworkIDs = types.SetNull(types.StringType)
-	} else {
-		multicastValues := make([]attr.Value, 0, len(po.MulticastRouterNetworkIDs))
-		for _, id := range po.MulticastRouterNetworkIDs {
-			multicastValues = append(multicastValues, types.StringValue(id))
-		}
-		setVal, setDiags := types.SetValue(types.StringType, multicastValues)
-		diags.Append(setDiags...)
-		if diags.HasError() {
-			return model, diags
-		}
-		model.MulticastRouterNetworkIDs = setVal
+	multicastSet, multicastDiags := stringSetFromAPI(po.MulticastRouterNetworkIDs, true)
+	diags.Append(multicastDiags...)
+	if diags.HasError() {
+		return model, diags
 	}
+	model.MulticastRouterNetworkIDs = multicastSet
 
 	macList := types.ListNull(types.StringType)
 	if len(po.PortSecurityMACAddress) > 0 {
@@ -3315,6 +3538,27 @@ func portOverrideModelToAPI(
 	po.Isolation = util.ConvertBoolToAPIValue(model.Isolation)
 	po.PortKeepaliveEnabled = util.ConvertBoolToAPIValue(model.PortKeepaliveEnabled)
 	po.StpPortMode = util.ConvertBoolToAPIValue(model.StpPortMode)
+	// The settings below are only written when known; an unset one is nil here
+	// and carryUnwritableFields keeps the controller's value.
+	po.StpBpduGuardEnabled = util.ConvertBoolToAPIValue(model.STPBPDUGuardEnabled)
+	po.StpUplink = util.ConvertBoolToAPIValue(model.STPUplink)
+	po.EeeEnabled = util.ConvertBoolToAPIValue(model.EEEEnabled)
+	po.StablePortEnabled = util.ConvertBoolToAPIValue(model.StablePortEnabled)
+	po.PrecisionTimeProtocolEnabled = util.ConvertBoolToAPIValue(model.PTPEnabled)
+	if !model.MulticastRouterMode.IsNull() && !model.MulticastRouterMode.IsUnknown() {
+		po.MulticastRouterMode = model.MulticastRouterMode.ValueString()
+	}
+	if ld, ok, d := util.ObjectAs[portLinkDebounceModel](ctx, model.LinkDebounce); ok {
+		po.LinkDebounceAuto = util.ConvertBoolToAPIValue(ld.Auto)
+		po.LinkDebounce = util.DurationUnitsPtr(ld.Delay, time.Millisecond)
+	} else {
+		diags.Append(d...)
+	}
+	if q, ok, d := portQOSProfileFromObject(ctx, model.QOSProfile); ok {
+		po.QOSProfile = deviceQOSToAPI(q)
+	} else {
+		diags.Append(d...)
+	}
 
 	// Nested feature groups. A null/unknown group contributes nothing,
 	// exactly as its flat attributes did when unset.
@@ -3333,9 +3577,10 @@ func portOverrideModelToAPI(
 		model.EgressRateLimit,
 	); ok {
 		po.EgressRateLimitKbpsEnabled = util.ConvertBoolToAPIValue(erl.Enabled)
-		if !erl.Kbps.IsNull() {
-			po.EgressRateLimitKbps = erl.Kbps.ValueInt64Pointer()
-		}
+		// kbps is Optional+Computed with no plan modifier, so it is Unknown
+		// (not Null) when left out of the configuration. Writing the zero value
+		// the pointer would carry makes the controller answer 400 (#763).
+		po.EgressRateLimitKbps = int64PointerIfKnown(erl.Kbps)
 	} else {
 		diags.Append(d...)
 	}
@@ -3588,18 +3833,26 @@ func portOverrideAttrTypes() map[string]attr.Type {
 		"port_security": types.ObjectType{
 			AttrTypes: devicePortSecurityAttrTypes(),
 		},
-		"priority_queue1_level":  types.Int64Type,
-		"priority_queue2_level":  types.Int64Type,
-		"priority_queue3_level":  types.Int64Type,
-		"priority_queue4_level":  types.Int64Type,
-		"setting_preference":     types.StringType,
-		"speed":                  types.Int64Type,
-		"stormctrl":              types.ObjectType{AttrTypes: portStormctrlAttrTypes()},
-		"stp_edge_state":         types.StringType,
-		"stp_port_mode":          types.BoolType,
-		"tagged_networkconf_ids": types.SetType{ElemType: types.StringType},
-		"tagged_vlan_mgmt":       types.StringType,
-		"voice_networkconf_id":   types.StringType,
+		"priority_queue1_level":           types.Int64Type,
+		"priority_queue2_level":           types.Int64Type,
+		"priority_queue3_level":           types.Int64Type,
+		"priority_queue4_level":           types.Int64Type,
+		"setting_preference":              types.StringType,
+		"speed":                           types.Int64Type,
+		"stormctrl":                       types.ObjectType{AttrTypes: portStormctrlAttrTypes()},
+		"stp_edge_state":                  types.StringType,
+		"stp_port_mode":                   types.BoolType,
+		"stp_bpdu_guard_enabled":          types.BoolType,
+		"stp_uplink":                      types.BoolType,
+		"multicast_router_mode":           types.StringType,
+		"eee_enabled":                     types.BoolType,
+		"link_debounce":                   types.ObjectType{AttrTypes: portLinkDebounceAttrTypes()},
+		"stable_port_enabled":             types.BoolType,
+		"precision_time_protocol_enabled": types.BoolType,
+		"qos_profile":                     types.ObjectType{AttrTypes: portQOSProfileAttrTypes()},
+		"tagged_networkconf_ids":          types.SetType{ElemType: types.StringType},
+		"tagged_vlan_mgmt":                types.StringType,
+		"voice_networkconf_id":            types.StringType,
 	}
 }
 

@@ -291,6 +291,14 @@ func (r *settingResource) mdnsNetworksUpdate(
 			`enabled_for = "some" needs at least one network in enabled_for_network_ids.`)
 		return nil, false
 	}
+	if enabledFor == "all" && idsSet && len(ids) > 0 {
+		// The controller reports an empty list while mDNS covers every network,
+		// so a configured list would not read back.
+		diags.AddAttributeError(idsPath, "mDNS Networks Not Used",
+			`enabled_for = "all" covers every network and reads back an empty `+
+				`enabled_for_network_ids. Leave the list unset, or use enabled_for = "some".`)
+		return nil, false
+	}
 	if enabledFor == cfg.MdnsEnabledFor && slices.Equal(networkIDs, cfg.MdnsEnabledForNetworkIDs) {
 		return nil, true
 	}
@@ -309,13 +317,28 @@ func (r *settingResource) readMdns(
 	if isKnown(data.Mdns) {
 		_, s, err := ui.GetSetting[*settings.Mdns](r.client.ApiClient, ctx, site)
 		if err != nil {
-			diags.AddError("Error Reading mDNS Setting", err.Error())
-			return
+			if !isNotFound(err) {
+				diags.AddError("Error Reading mDNS Setting", err.Error())
+				return
+			}
+			// The controller stores no such setting (a reset site has no
+			// radius or snmp key): read the section as unset so the plan
+			// writes it again.
+			data.Mdns = types.ObjectNull(mdnsAttrTypes)
+		} else {
+			m := r.mdnsSettingToModel(ctx, s, diags)
+			// Keep the configured order when the controller returns the same
+			// networks reordered.
+			if prior, ok := data.Mdns.Attributes()["enabled_for_network_ids"].(types.List); ok {
+				var d diag.Diagnostics
+				m.EnabledForNetworkIDs, d = listInPriorOrder(
+					ctx, prior, nonNilStrings(s.EnabledForNetworkIDs))
+				diags.Append(d...)
+			}
+			obj, d := types.ObjectValueFrom(ctx, mdnsAttrTypes, m)
+			diags.Append(d...)
+			data.Mdns = keepNullAttributes(data.Mdns, obj, diags)
 		}
-		obj, d := types.ObjectValueFrom(ctx, mdnsAttrTypes, r.mdnsSettingToModel(ctx, s, diags))
-		diags.Append(d...)
-		obj = keepNullAttributes(data.Mdns, obj, diags)
-		data.Mdns = keepListOrder(ctx, data.Mdns, obj, "enabled_for_network_ids", diags)
 	} else {
 		data.Mdns = types.ObjectNull(mdnsAttrTypes)
 	}
@@ -359,36 +382,6 @@ func keepNullAttributes(prior, fresh types.Object, diags *diag.Diagnostics) type
 		}
 	}
 	obj, d := types.ObjectValue(fresh.AttributeTypes(context.Background()), attrs)
-	diags.Append(d...)
-	return obj
-}
-
-// keepListOrder returns fresh, except that the string list attribute name
-// keeps prior's order when both hold the same elements, so a controller that
-// returns a configured list reordered does not cause an inconsistent result.
-func keepListOrder(
-	ctx context.Context,
-	prior, fresh types.Object,
-	name string,
-	diags *diag.Diagnostics,
-) types.Object {
-	if !isKnown(prior) || !isKnown(fresh) {
-		return fresh
-	}
-	p, pok := prior.Attributes()[name].(types.List)
-	f, fok := fresh.Attributes()[name].(types.List)
-	if !pok || !fok || !isKnown(p) || !isKnown(f) {
-		return fresh
-	}
-	var ps, fs []string
-	diags.Append(p.ElementsAs(ctx, &ps, false)...)
-	diags.Append(f.ElementsAs(ctx, &fs, false)...)
-	if diags.HasError() || len(ps) != len(fs) || slices.Equal(ps, fs) || !sameStringSet(ps, fs) {
-		return fresh
-	}
-	attrs := fresh.Attributes()
-	attrs[name] = p
-	obj, d := types.ObjectValue(fresh.AttributeTypes(ctx), attrs)
 	diags.Append(d...)
 	return obj
 }

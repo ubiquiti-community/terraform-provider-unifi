@@ -158,6 +158,23 @@ func Test_settingResource_mdnsNetwork11_someWithoutNetworksFails(t *testing.T) {
 	}
 }
 
+func Test_settingResource_mdnsNetwork11_allWithNetworksFails(t *testing.T) {
+	g := network11Global("some", "net-a")
+	r, puts := newSettingsFakeController(t, network11StoredMdns(), g)
+
+	resp := createSettings(t, r, mdnsSelection("all", []any{"net-a"}))
+	if !resp.Diagnostics.HasError() ||
+		!strings.Contains(resp.Diagnostics.Errors()[0].Summary(), "mDNS Networks Not Used") {
+		t.Fatalf("Create diagnostics = %v, want mDNS Networks Not Used", resp.Diagnostics)
+	}
+	if len(g.Puts) != 0 {
+		t.Errorf("global network written despite the error: %v", g.Puts)
+	}
+	if _, ok := puts()["mdns"]; ok {
+		t.Error("mdns setting written despite the error")
+	}
+}
+
 func Test_settingResource_mdnsNetwork11_unchangedSelectionNotWritten(t *testing.T) {
 	g := network11Global("some", "net-a")
 	r, _ := newSettingsFakeController(t, network11StoredMdns(), g)

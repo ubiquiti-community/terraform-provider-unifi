@@ -251,6 +251,15 @@ func (r *siteFrameworkResource) Read(
 	if !state.ID.IsNull() && !state.ID.IsUnknown() {
 		// Get the Site from the API
 		site, err = r.client.GetSite(ctx, state.ID.ValueString())
+		if _, ok := err.(*unifi.NotFoundError); ok {
+			site, err = rekeyedSite(
+				ctx,
+				r.client,
+				state.ID.ValueString(),
+				state.Name.ValueString(),
+				err,
+			)
+		}
 		if err != nil {
 			if _, ok := err.(*unifi.NotFoundError); ok {
 				removeResourceOnRead(ctx, resp, siteIdentityModel{ID: state.ID})
@@ -433,7 +442,7 @@ func (r *siteFrameworkResource) ImportState(
 		if id.IsNull() || id.ValueString() == "" {
 			resp.Diagnostics.AddError(
 				"Invalid Import Identity",
-				"Site identity must have `id` set to the site's 24-hex controller id.",
+				"Site identity must have `id` set to the site's controller id (a 24-hex id or a UUID).",
 			)
 			return
 		}
@@ -442,11 +451,11 @@ func (r *siteFrameworkResource) ImportState(
 	}
 
 	// Import by ID string (terraform import CLI, or import block with id set):
-	// a 24-hex controller id, or a site name (optionally with a `name=` prefix).
+	// a controller id (24-hex before Network 11, a UUID after), or a site name (optionally with a `name=` prefix).
 	rootAttributeName := "name"
 	if after, ok := strings.CutPrefix(req.ID, "name="); ok {
 		req.ID = after
-	} else if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(req.ID) {
+	} else if isControllerID(req.ID) {
 		rootAttributeName = "id"
 	}
 
@@ -472,12 +481,12 @@ func (r *siteFrameworkResource) siteToModel(
 	if site == nil {
 		// Defensive: the read paths now return before reaching here on a
 		// not-found, but never dereference a nil site (it previously panicked —
-		// #261, e.g. importing with an identifier that is neither a 24-hex id
+		// #261, e.g. importing with an identifier that is neither a controller id
 		// nor a known site name).
 		diags.AddError(
 			"Site Not Found",
-			"No site matched the given identifier. Import a site by its 24-hex "+
-				"id, or by name with 'name=<site-name>' (e.g. 'name=default').",
+			"No site matched the given identifier. Import a site by its "+
+				"controller id (24-hex or UUID), or by name with 'name=<site-name>' (e.g. 'name=default').",
 		)
 		return diags
 	}
@@ -616,3 +625,39 @@ func (r *siteFrameworkResource) List(
 		}
 	}
 }
+
+// rekeyedSite finds a site that UniFi Network 11 re-keyed. The upgrade gives
+// every site a UUID _id, and GetSite matches the ID in a list of sites, so a
+// site stored under its pre-11 ObjectID is not found, and Read used to drop it.
+// The next apply then created a second site. The short name ("default", or
+// the generated name of a site created through the API) is unique on a
+// controller and survives the upgrade, so the site is found again by name.
+//
+// It only looks when id is an ObjectID and the site found by name has a UUID,
+// so on a controller before Network 11 a deleted site is still dropped. In
+// every other case it returns notFound unchanged.
+func rekeyedSite(
+	ctx context.Context,
+	c *Client,
+	id, name string,
+	notFound error,
+) (*unifi.Site, error) {
+	if !siteObjectIDPattern.MatchString(id) || name == "" {
+		return nil, notFound
+	}
+	site, err := c.GetSiteByName(ctx, name)
+	if _, ok := err.(*unifi.NotFoundError); ok {
+		return nil, notFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if siteObjectIDPattern.MatchString(site.ID) {
+		return nil, notFound
+	}
+	return site, nil
+}
+
+// siteObjectIDPattern matches a 24-hex MongoDB ObjectID, the form a site ID
+// had before UniFi Network 11.
+var siteObjectIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)
