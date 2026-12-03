@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"text/template"
 	"time"
@@ -600,10 +599,10 @@ func (r *bgpResource) ImportState(
 
 	// Import by ID string (terraform import CLI, or import block with id set).
 	// The BGP configuration is a per-site singleton that is always looked up
-	// by site, so the import ID is the site name. A 24-hex value keeps the
+	// by site, so the import ID is the site name. A controller id (24-hex or UUID) keeps the
 	// previous passthrough behavior (stored as the object id, read from the
 	// provider's default site).
-	if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(req.ID) {
+	if isControllerID(req.ID) {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 		return
 	}

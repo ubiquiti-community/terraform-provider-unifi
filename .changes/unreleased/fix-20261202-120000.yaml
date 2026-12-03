@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_site`, `unifi_bgp`: import now accepts the UUID IDs of UniFi Network 11.** The import ID was only recognised as an ID when it was 24-hex, so a UUID was looked up as a site name and the import failed. Both resources now treat a 24-hex id or a UUID as an ID (#775, from #771 by @GurliGebis)'
+time: 2026-12-02T12:00:00Z
