@@ -626,7 +626,7 @@ func TestNetworkDataSource_nestedGroups(t *testing.T) {
 		DHCPDNtp1:               stringPtr("10.0.0.123"),
 		DHCPDV6DNSAuto:          true,
 		WANDNS1:                 stringPtr("1.1.1.1"),
-		WANDNS3:                 "9.9.9.9",
+		WANDNS3:                 stringPtr("9.9.9.9"),
 		WANGateway:              stringPtr("203.0.113.1"),
 		WANGatewayV6:            "",
 		WANIP:                   stringPtr("203.0.113.10"),

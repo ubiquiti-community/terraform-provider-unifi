@@ -14,7 +14,7 @@ require (
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/compose v0.45.0
-	github.com/ubiquiti-community/go-unifi v1.43.2
+	github.com/ubiquiti-community/go-unifi v1.44.0
 )
 
 require (
@@ -248,5 +248,3 @@ tool (
 	github.com/miniscruff/changie
 	gotest.tools/gotestsum
 )
-
-replace github.com/ubiquiti-community/go-unifi => github.com/mmrk/go-unifi v1.43.3-0.20261123191202-d943dac27f12
