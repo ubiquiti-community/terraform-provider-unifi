@@ -252,6 +252,8 @@ func (m dnsIPv6Model) AttributeTypes() map[string]attr.Type {
 type dnsModel struct {
 	Primary    types.String `tfsdk:"primary"`
 	Secondary  types.String `tfsdk:"secondary"`
+	Tertiary   types.String `tfsdk:"tertiary"`
+	Quaternary types.String `tfsdk:"quaternary"`
 	Preference types.String `tfsdk:"preference"`
 	IPv6       types.Object `tfsdk:"ipv6"`
 }
@@ -260,6 +262,8 @@ func (m dnsModel) AttributeTypes() map[string]attr.Type {
 	return map[string]attr.Type{
 		"primary":    types.StringType,
 		"secondary":  types.StringType,
+		"tertiary":   types.StringType,
+		"quaternary": types.StringType,
 		"preference": types.StringType,
 		"ipv6":       types.ObjectType{AttrTypes: dnsIPv6Model{}.AttributeTypes()},
 	}
@@ -601,6 +605,36 @@ func (r *wanResource) Schema(
 						MarkdownDescription: "Secondary DNS server",
 						Validators: []validator.String{
 							validators.IPv4Validator(),
+						},
+					},
+					"tertiary": schema.StringAttribute{
+						Optional: true,
+						Computed: true,
+						MarkdownDescription: "Third DNS server (IPv4). Taken from the controller " +
+							"when not set; set it to `\"\"` to clear it.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							stringvalidator.Any(
+								stringvalidator.OneOf(""),
+								validators.IPv4Validator(),
+							),
+						},
+					},
+					"quaternary": schema.StringAttribute{
+						Optional: true,
+						Computed: true,
+						MarkdownDescription: "Fourth DNS server (IPv4). Taken from the controller " +
+							"when not set; set it to `\"\"` to clear it.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							stringvalidator.Any(
+								stringvalidator.OneOf(""),
+								validators.IPv4Validator(),
+							),
 						},
 					},
 					"preference": schema.StringAttribute{
@@ -1519,7 +1553,7 @@ var wanDiffOptions = unifi.DiffOptions{
 	Groups: [][]string{
 		{"wan_vlan_enabled", "wan_vlan"},
 		{"wan_egress_qos_enabled", "wan_egress_qos"},
-		{"wan_dns1", "wan_dns2", "wan_dns_preference"},
+		{"wan_dns1", "wan_dns2", "wan_dns3", "wan_dns4", "wan_dns_preference"},
 		{"wan_ipv6_dns1", "wan_ipv6_dns2", "wan_ipv6_dns_preference"},
 		{"wan_dhcp_cos", "wan_dhcp_options"},
 		{"wan_dhcpv6_cos", "wan_dhcpv6_options", "ipv6_wan_delegation_type"},
@@ -1802,6 +1836,14 @@ func (r *wanResource) modelToNetwork(
 			if !dns.Secondary.IsNull() && !dns.Secondary.IsUnknown() {
 				network.WANDNS2 = dns.Secondary.ValueStringPointer()
 			}
+			// A known "" is sent as is: go-unifi leaves a nil pointer off the request
+			// and sends "" to clear the server.
+			if !dns.Tertiary.IsNull() && !dns.Tertiary.IsUnknown() {
+				network.WANDNS3 = dns.Tertiary.ValueStringPointer()
+			}
+			if !dns.Quaternary.IsNull() && !dns.Quaternary.IsUnknown() {
+				network.WANDNS4 = dns.Quaternary.ValueStringPointer()
+			}
 			if !dns.Preference.IsNull() && !dns.Preference.IsUnknown() {
 				network.WANDNSPreference = dns.Preference.ValueStringPointer()
 			}
@@ -2067,6 +2109,16 @@ func dnsAddrValue(p *string) types.String {
 	return types.StringValue(*p)
 }
 
+// dnsOptionalAddrValue is dnsAddrValue for an Optional+Computed address: a configured ""
+// (clear the server) stays "" when the controller answers with an empty value, so the applied
+// state matches the plan.
+func dnsOptionalAddrValue(p *string, prior types.String) types.String {
+	if (p == nil || *p == "") && !prior.IsNull() && !prior.IsUnknown() && prior.ValueString() == "" {
+		return prior
+	}
+	return dnsAddrValue(p)
+}
+
 // networkToModel converts from unifi.Network to Terraform model.
 func (r *wanResource) networkToModel(
 	ctx context.Context,
@@ -2150,6 +2202,7 @@ func (r *wanResource) networkToModel(
 
 	// DNS Settings — only populate if model already has it or API has data
 	hasDNSData := network.WANDNS1 != nil || network.WANDNS2 != nil ||
+		network.WANDNS3 != nil || network.WANDNS4 != nil ||
 		network.WANIPV6DNS1 != nil || network.WANIPV6DNS2 != nil ||
 		network.WANDNSPreference != nil || network.WANIPV6DNSPreference != nil
 	if !model.DNS.IsNull() || hasDNSData {
@@ -2163,6 +2216,20 @@ func (r *wanResource) networkToModel(
 		}
 		if network.WANDNS2 != nil {
 			currentDNS.Secondary = dnsAddrValue(network.WANDNS2)
+		}
+		// tertiary and quaternary are Optional+Computed: an empty answer keeps a configured "",
+		// otherwise reads as null, and a value still unknown after apply becomes null.
+		if network.WANDNS3 != nil {
+			currentDNS.Tertiary = dnsOptionalAddrValue(network.WANDNS3, currentDNS.Tertiary)
+		}
+		if network.WANDNS4 != nil {
+			currentDNS.Quaternary = dnsOptionalAddrValue(network.WANDNS4, currentDNS.Quaternary)
+		}
+		if currentDNS.Tertiary.IsUnknown() {
+			currentDNS.Tertiary = types.StringNull()
+		}
+		if currentDNS.Quaternary.IsUnknown() {
+			currentDNS.Quaternary = types.StringNull()
 		}
 		if network.WANDNSPreference != nil {
 			currentDNS.Preference = types.StringValue(*network.WANDNSPreference)

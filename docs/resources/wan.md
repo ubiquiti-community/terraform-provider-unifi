@@ -197,7 +197,9 @@ Optional:
 - `ipv6` (Attributes) IPv6 DNS configuration (see [below for nested schema](#nestedatt--dns--ipv6))
 - `preference` (String) DNS preference (auto, manual)
 - `primary` (String) Primary DNS server
+- `quaternary` (String) Fourth DNS server (IPv4). Taken from the controller when not set; set it to `""` to clear it.
 - `secondary` (String) Secondary DNS server
+- `tertiary` (String) Third DNS server (IPv4). Taken from the controller when not set; set it to `""` to clear it.
 
 <a id="nestedatt--dns--ipv6"></a>
 ### Nested Schema for `dns.ipv6`
