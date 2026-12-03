@@ -196,3 +196,23 @@ resource "unifi_firewall_policy" "allow_https_ipv6_host" {
     port               = "443"
   }
 }
+
+# Block a DPI application on the way out. The IDs are the ones the UniFi UI
+# uses for the application (here "DNS over HTTPS"). `app_category_ids` works
+# the same way with `matching_target = "APP_CATEGORY"`. Both exist on the
+# destination only.
+resource "unifi_firewall_policy" "block_doh" {
+  name   = "block-doh"
+  action = "BLOCK"
+
+  source = {
+    zone_id         = data.unifi_firewall_zone.internal.id
+    matching_target = "ANY"
+  }
+
+  destination = {
+    zone_id         = data.unifi_firewall_zone.external.id
+    matching_target = "APP"
+    app_ids         = [1310919]
+  }
+}

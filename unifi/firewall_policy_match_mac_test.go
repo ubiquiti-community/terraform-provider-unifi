@@ -59,6 +59,8 @@ func TestFirewallPolicyMatchMACRoundTrip(t *testing.T) {
 				[]attr.Value{types.StringValue("192.0.2.10")},
 			),
 			WebDomains:            types.ListNull(types.StringType),
+			AppIDs:                types.SetNull(types.Int64Type),
+			AppCategoryIDs:        types.SetNull(types.Int64Type),
 			Regions:               types.ListNull(types.StringType),
 			Port:                  types.StringNull(),
 			PortGroupID:           types.StringValue(""),
