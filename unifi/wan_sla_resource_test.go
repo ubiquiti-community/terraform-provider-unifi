@@ -204,6 +204,12 @@ func Test_wanSlaResource_ValidateConfig(t *testing.T) {
 			},
 			0,
 		},
+		"unknown list is not checked": {
+			"MAJORITY",
+			types.Int64Null(),
+			nil, // nil makes the whole monitors list unknown, as when built from a value known at apply
+			0,
+		},
 		"DNS without domain": {
 			"ANY",
 			types.Int64Null(),
@@ -248,6 +254,9 @@ func Test_wanSlaResource_ValidateConfig(t *testing.T) {
 			obj["monitor_health_type"] = types.StringValue(c.health)
 			obj["monitor_down_threshold"] = c.down
 			obj["monitors"] = types.ListValueMust(monType, c.mons)
+			if c.mons == nil {
+				obj["monitors"] = types.ListUnknown(monType)
+			}
 			objType, ok := sch.Type().TerraformType(ctx).(tftypes.Object)
 			if !ok {
 				t.Fatal("schema type is not an object")

@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/ubiquiti-community/go-unifi/unifi"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/util"
 )
@@ -220,27 +221,47 @@ func (r *wanSlaResource) ValidateConfig(
 	req resource.ValidateConfigRequest,
 	resp *resource.ValidateConfigResponse,
 ) {
-	var cfg wanSlaResourceModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	// monitors is read as a types.List so that an unknown list (built from a value known only at
+	// apply) does not fail to decode; the per-server checks then run on the known elements only.
+	var health types.String
+	var downThreshold types.Int64
+	var list types.List
+	resp.Diagnostics.Append(
+		req.Config.GetAttribute(ctx, path.Root("monitor_health_type"), &health)...)
+	resp.Diagnostics.Append(
+		req.Config.GetAttribute(ctx, path.Root("monitor_down_threshold"), &downThreshold)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("monitors"), &list)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if cfg.MonitorHealthType.ValueString() == "CUSTOM" && cfg.MonitorDownThreshold.IsNull() {
+	if health.ValueString() == "CUSTOM" && downThreshold.IsNull() {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("monitor_down_threshold"),
 			"Missing monitor_down_threshold",
 			"monitor_health_type = \"CUSTOM\" needs monitor_down_threshold.",
 		)
 	}
-	if !cfg.MonitorHealthType.IsUnknown() && cfg.MonitorHealthType.ValueString() != "CUSTOM" &&
-		!cfg.MonitorDownThreshold.IsNull() {
+	if !health.IsUnknown() && health.ValueString() != "CUSTOM" &&
+		!downThreshold.IsNull() {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("monitor_down_threshold"),
 			"Unexpected monitor_down_threshold",
 			"monitor_down_threshold only applies with monitor_health_type = \"CUSTOM\".",
 		)
 	}
-	for i, m := range cfg.Monitors {
+	if list.IsNull() || list.IsUnknown() {
+		return
+	}
+	for i, elem := range list.Elements() {
+		obj, ok := elem.(types.Object)
+		if !ok || obj.IsNull() || obj.IsUnknown() {
+			continue
+		}
+		var m wanSlaMonitorModel
+		resp.Diagnostics.Append(obj.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 		p := path.Root("monitors").AtListIndex(i)
 		switch m.Type.ValueString() {
 		case "DNS":
@@ -369,7 +390,7 @@ func (r *wanSlaResource) Read(
 	site := r.site(&state)
 	sla, err := r.client.GetWANSla(ctx, site, state.ID.ValueString())
 	if err != nil {
-		if _, ok := err.(*unifi.NotFoundError); ok {
+		if isNotFound(err) {
 			removeResourceOnRead(ctx, resp, wanSlaIdentityModel{ID: state.ID, Site: state.Site})
 			return
 		}
@@ -457,7 +478,7 @@ func (r *wanSlaResource) Delete(
 
 	err := r.client.DeleteWANSla(ctx, r.site(&state), state.ID.ValueString())
 	if err != nil {
-		if _, ok := err.(*unifi.NotFoundError); ok {
+		if isNotFound(err) {
 			return
 		}
 		resp.Diagnostics.AddError(
