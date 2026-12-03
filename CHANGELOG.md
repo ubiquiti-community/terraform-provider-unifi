@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.70.1] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- **`unifi_dns_record` adopts round-robin records after the UniFi Network 11 re-key.** Two records with the same name and type but different values were left unmatched, so the next plan created them again as duplicates. Adoption now tells them apart by value, and still matches by name and type when the value alone changed.
+
 ## [v0.70.0] - 2026-12-03
 
 This release is mostly about UniFi Network 11. The controller re-keys existing
