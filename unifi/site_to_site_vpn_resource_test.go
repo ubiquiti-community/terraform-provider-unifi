@@ -369,11 +369,15 @@ func TestAccSiteToSiteVPN_import(t *testing.T) {
 				),
 			},
 			// String-ID import. The pre-shared key is write-only, so it is
-			// null in both the prior and imported state.
+			// null in both the prior and imported state. The controller the
+			// acceptance tests run against does not return
+			// local_vpn_subnets_mode, so the state after the apply holds the
+			// planned "all" while an import reads nothing.
 			{
-				ResourceName:      "unifi_site_to_site_vpn.test",
-				ImportState:       true,
-				ImportStateVerify: true,
+				ResourceName:            "unifi_site_to_site_vpn.test",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"local_subnets_mode"},
 			},
 			// Identity-based import (import block with identity, Terraform 1.12+).
 			{

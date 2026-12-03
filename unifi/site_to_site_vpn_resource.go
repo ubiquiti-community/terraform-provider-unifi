@@ -870,6 +870,7 @@ func (r *siteToSiteVPNResource) Create(
 		return
 	}
 
+	warnLocalSubnetsModeNotStored(network, created, &resp.Diagnostics)
 	resp.Diagnostics.Append(r.networkToModel(ctx, created, &data, site)...)
 	if usedWO {
 		data.PreSharedKey = types.StringNull()
@@ -1001,6 +1002,7 @@ func (r *siteToSiteVPNResource) Update(
 		return
 	}
 
+	warnLocalSubnetsModeNotStored(network, updated, &resp.Diagnostics)
 	resp.Diagnostics.Append(r.networkToModel(ctx, updated, &data, site)...)
 	if usedWO {
 		data.PreSharedKey = types.StringNull()
@@ -1379,6 +1381,37 @@ func stringPtrOrPrevious(v *string, previous types.String) types.String {
 		return previous
 	}
 	return types.StringNull()
+}
+
+// warnLocalSubnetsModeNotStored warns when a tunnel was written with a
+// restricted local_subnets_mode and the controller's answer does not carry it.
+// The state keeps the planned value (see stringPtrOrPrevious), so without the
+// warning a controller that ignores the selection would leave every local
+// network reachable through the tunnel while the state says otherwise. A
+// missing "all" is not reported: it is what such a controller does anyway.
+func warnLocalSubnetsModeNotStored(sent, stored *unifi.Network, diags *diag.Diagnostics) {
+	if sent == nil || sent.LocalVPNSubnetsMode == nil {
+		return
+	}
+	want := *sent.LocalVPNSubnetsMode
+	if want == "" || want == "all" {
+		return
+	}
+	if stored != nil && stored.LocalVPNSubnetsMode != nil &&
+		*stored.LocalVPNSubnetsMode == want {
+		return
+	}
+	diags.AddAttributeWarning(
+		path.Root("local_subnets_mode"),
+		"Local Networks Selection Not Confirmed",
+		fmt.Sprintf(
+			"The controller did not return local_subnets_mode = %q after the write. "+
+				"It may not support the selection, in which case the tunnel still "+
+				"exposes every local network. Check the tunnel's Local Networks in "+
+				"the UniFi UI.",
+			want,
+		),
+	)
 }
 
 func stringPtrOrNull(v *string) types.String {

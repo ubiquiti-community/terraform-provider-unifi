@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -352,5 +353,42 @@ func TestSiteToSiteVPNLocalSubnets_modeKeptWhenControllerOmitsIt(t *testing.T) {
 	}
 	if out.LocalSubnetsMode.ValueString() != "selected_networks" {
 		t.Errorf("LocalSubnetsMode = %v, want the controller value", out.LocalSubnetsMode)
+	}
+}
+
+func TestWarnLocalSubnetsModeNotStored(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sent, stored *string
+		wantWarning  bool
+	}{
+		"unset":               {},
+		"all not returned":    {sent: unifi.Ptr("all")},
+		"custom returned":     {sent: unifi.Ptr("custom"), stored: unifi.Ptr("custom")},
+		"custom not returned": {sent: unifi.Ptr("custom"), wantWarning: true},
+		"selected returned all": {
+			sent:        unifi.Ptr("selected_networks"),
+			stored:      unifi.Ptr("all"),
+			wantWarning: true,
+		},
+		"selected returned empty": {
+			sent:        unifi.Ptr("selected_networks"),
+			stored:      unifi.Ptr(""),
+			wantWarning: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var diags diag.Diagnostics
+			warnLocalSubnetsModeNotStored(
+				&unifi.Network{LocalVPNSubnetsMode: tc.sent},
+				&unifi.Network{LocalVPNSubnetsMode: tc.stored},
+				&diags,
+			)
+			if diags.HasError() {
+				t.Fatalf("unexpected error: %v", diags)
+			}
+			if got := diags.WarningsCount() > 0; got != tc.wantWarning {
+				t.Errorf("warning = %t, want %t (%v)", got, tc.wantWarning, diags)
+			}
+		})
 	}
 }
