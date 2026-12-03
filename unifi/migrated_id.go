@@ -19,11 +19,16 @@ func isLegacyObjectID(id string) bool {
 // one with a UUID that is the same object by its natural key; nil when there
 // is none, or more than one, or storedID is still in the list. On controllers
 // before Network 11 every ID is an ObjectID, so nothing is adopted there.
+//
+// sameObject takes the matchers from the most to the least specific. The
+// first one that matches exactly one candidate wins, so a resource whose
+// natural key alone can be shared (round-robin DNS records) passes a
+// stricter matcher first and still adopts when only the key is left.
 func adoptMigrated[T any](
 	storedID string,
 	list func() ([]T, error),
 	id func(T) string,
-	sameObject func(T) bool,
+	sameObject ...func(T) bool,
 ) (*T, error) {
 	if !isLegacyObjectID(storedID) {
 		return nil, nil
@@ -32,18 +37,27 @@ func adoptMigrated[T any](
 	if err != nil {
 		return nil, err
 	}
-	var adopted *T
+	var migrated []int
 	for i, c := range candidates {
 		if id(c) == storedID {
 			return nil, nil
 		}
-		if isLegacyObjectID(id(c)) || !sameObject(c) {
-			continue
+		if !isLegacyObjectID(id(c)) {
+			migrated = append(migrated, i)
 		}
-		if adopted != nil {
-			return nil, nil
-		}
-		adopted = &candidates[i]
 	}
-	return adopted, nil
+	for _, same := range sameObject {
+		var adopted *T
+		matches := 0
+		for _, i := range migrated {
+			if same(candidates[i]) {
+				matches++
+				adopted = &candidates[i]
+			}
+		}
+		if matches == 1 {
+			return adopted, nil
+		}
+	}
+	return nil, nil
 }

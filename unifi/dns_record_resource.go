@@ -383,10 +383,12 @@ func (r *dnsRecordFrameworkResource) Read(
 		dnsRecord, err = adoptMigrated(lookupID,
 			func() ([]unifi.DNSRecord, error) { return r.client.ListDNSRecord(ctx, site) },
 			func(d unifi.DNSRecord) string { return d.ID },
+			// Round-robin records share a key and a type, so the value
+			// tells them apart; fall back to key and type when it changed.
 			func(d unifi.DNSRecord) bool {
-				return d.Key == data.Name.ValueString() &&
-					d.RecordType == data.RecordType.ValueString()
-			})
+				return sameDNSKey(d, data) && d.Value == data.Value.ValueString()
+			},
+			func(d unifi.DNSRecord) bool { return sameDNSKey(d, data) })
 		if err == nil && dnsRecord == nil {
 			err = &unifi.NotFoundError{}
 		}
@@ -825,4 +827,10 @@ func (r *dnsRecordFrameworkResource) List(
 			}
 		}
 	}
+}
+
+// sameDNSKey reports whether d has the name and record type stored in data.
+func sameDNSKey(d unifi.DNSRecord, data dnsRecordFrameworkResourceModel) bool {
+	return d.Key == data.Name.ValueString() &&
+		d.RecordType == data.RecordType.ValueString()
 }
