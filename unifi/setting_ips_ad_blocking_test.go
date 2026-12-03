@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/ubiquiti-community/go-unifi/unifi/settings"
@@ -29,14 +28,6 @@ func ipsModelManagingOnly(adBlocking types.List) *settingIpsModel {
 		),
 		Suppression: types.ObjectNull(ipsSuppressionAttrTypes),
 	}
-}
-
-func stringList(values ...string) types.List {
-	elems := make([]attr.Value, len(values))
-	for i, v := range values {
-		elems[i] = types.StringValue(v)
-	}
-	return types.ListValueMust(types.StringType, elems)
 }
 
 func adBlockingNetworks(s *settings.Ips) []string {
