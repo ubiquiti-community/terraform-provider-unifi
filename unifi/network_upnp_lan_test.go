@@ -2,6 +2,8 @@ package unifi
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-nettypes/cidrtypes"
@@ -65,4 +67,70 @@ func TestNetworkToModelUPnPLanEnabled(t *testing.T) {
 			t.Errorf("UPnPLanEnabled = %v, want %t", got, want)
 		}
 	}
+}
+
+// Corporate and guest networks serialize upnp_lan_enabled on create, false
+// included, as does vlan-only, the third purpose unifi_network manages.
+func TestNetworkCreateJSONUPnPLanEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		purpose string
+		upnp    bool
+		want    string
+	}{
+		{unifi.PurposeCorporate, true, `"upnp_lan_enabled":true`},
+		{unifi.PurposeCorporate, false, `"upnp_lan_enabled":false`},
+		{unifi.PurposeGuest, true, `"upnp_lan_enabled":true`},
+		{unifi.PurposeGuest, false, `"upnp_lan_enabled":false`},
+		{unifi.PurposeVLANOnly, true, `"upnp_lan_enabled":true`},
+		{unifi.PurposeVLANOnly, false, `"upnp_lan_enabled":false`},
+	} {
+		t.Run(tc.purpose+"/"+tc.want, func(t *testing.T) {
+			n := unifi.Network{
+				Name:           new("gaming"),
+				Purpose:        tc.purpose,
+				IPSubnet:       new("192.168.45.1/24"),
+				UPnPLanEnabled: tc.upnp,
+			}
+			b, err := json.Marshal(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(b), tc.want) {
+				t.Errorf("%s not in %s", tc.want, b)
+			}
+		})
+	}
+}
+
+// An update patch carries upnp_lan_enabled only when it changes, and a value
+// the controller holds is kept when the configuration is silent.
+func TestNetworkUpdateUPnPLanEnabled(t *testing.T) {
+	doc := strings.Replace(networkTestDocument, `"igmp_snooping": false,`,
+		`"igmp_snooping": false, "upnp_lan_enabled": true,`, 1)
+
+	t.Run("silent configuration plans nothing and keeps true", func(t *testing.T) {
+		h := newNetworkHarness(t, doc)
+		h.assertEqual("plan after import", h.state.Raw, h.plan(h.config(networkBaseConfig())))
+
+		cfg := networkBaseConfig()
+		cfg["igmp_snooping"] = types.BoolValue(true)
+		assertBodies(t, h.apply(h.config(cfg)), `{"igmp_snooping":true}`)
+		if got := h.fake.stored("upnp_lan_enabled"); got != true {
+			t.Errorf("stored upnp_lan_enabled = %v, want true", got)
+		}
+	})
+
+	t.Run("an explicit false is sent", func(t *testing.T) {
+		h := newNetworkHarness(t, doc)
+		cfg := networkBaseConfig()
+		cfg["upnp_lan_enabled"] = types.BoolValue(false)
+		assertBodies(t, h.apply(h.config(cfg)), `{"upnp_lan_enabled":false}`)
+	})
+
+	t.Run("the configured value plans nothing", func(t *testing.T) {
+		h := newNetworkHarness(t, doc)
+		cfg := networkBaseConfig()
+		cfg["upnp_lan_enabled"] = types.BoolValue(true)
+		h.assertEqual("plan", h.state.Raw, h.plan(h.config(cfg)))
+	})
 }
