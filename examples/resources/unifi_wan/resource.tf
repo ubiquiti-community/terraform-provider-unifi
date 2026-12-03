@@ -81,3 +81,15 @@ resource "unifi_wan" "pppoe" {
   interface_mtu_enabled = true
   interface_mtu         = 1508
 }
+
+# WAN with a fixed address from the ISP.
+resource "unifi_wan" "static" {
+  name = "Internet 3"
+  type = "static"
+
+  static = {
+    ip      = "203.0.113.10"
+    netmask = "255.255.255.0"
+    gateway = "203.0.113.1"
+  }
+}

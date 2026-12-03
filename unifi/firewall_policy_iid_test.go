@@ -27,6 +27,8 @@ func firewallPolicyIIDEndpoint() firewallPolicyEndpointModel {
 		ClientMACs:            types.ListNull(types.StringType),
 		IPs:                   types.ListNull(types.StringType),
 		WebDomains:            types.ListNull(types.StringType),
+		AppIDs:                types.SetNull(types.Int64Type),
+		AppCategoryIDs:        types.SetNull(types.Int64Type),
 		Regions:               types.ListNull(types.StringType),
 		IID:                   types.StringValue(testFirewallPolicyIID),
 		Port:                  types.StringValue("443"),

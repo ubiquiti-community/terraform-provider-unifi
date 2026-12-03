@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_firewall_policy`: match a destination by DPI application or application category.** `destination.matching_target` accepts `APP` and `APP_CATEGORY`, with the new `app_ids` and `app_category_ids` sets of numbers (the same attributes as `unifi_qos_rule`). They are destination only, required with their own target and rejected with any other, and read back as null when unset. The `APP` shape comes from a policy created in the UI; the `APP_CATEGORY` shape is assumed by analogy with QoS rules and has not been captured from the controller (#785, from #714 by @skylerwshaw)'
+time: 2026-12-03T08:00:00Z
