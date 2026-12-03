@@ -2549,6 +2549,11 @@ func (r *settingResource) ModifyPlan(
 		}
 	}
 
+	r.planIpsAdvancedFilteringManual(ctx, req, resp)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	var radioAiConfig, radioAiPlan types.Object
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("radio_ai"), &radioAiConfig)...)
 	resp.Diagnostics.Append(resp.Plan.GetAttribute(ctx, path.Root("radio_ai"), &radioAiPlan)...)
@@ -2621,6 +2626,35 @@ func (r *settingResource) ModifyPlan(
 		return
 	}
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, ncPath, obj)...)
+}
+
+// planIpsAdvancedFilteringManual plans advanced_filtering_preference "manual"
+// when IPS is on and the configuration leaves the preference unset. The
+// controller ignores ips_mode while the preference is "disabled" (#709), and an
+// imported state carries "disabled" into the plan as a known value, so the
+// write would otherwise send it unchanged.
+func (r *settingResource) planIpsAdvancedFilteringManual(
+	ctx context.Context,
+	req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse,
+) {
+	ipsPath := path.Root("ips")
+	prefPath := ipsPath.AtName("advanced_filtering_preference")
+	var config types.Object
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, ipsPath, &config)...)
+	if resp.Diagnostics.HasError() || config.IsNull() || config.IsUnknown() {
+		return
+	}
+	var configPref, mode, pref types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, prefPath, &configPref)...)
+	resp.Diagnostics.Append(resp.Plan.GetAttribute(ctx, ipsPath.AtName("ips_mode"), &mode)...)
+	resp.Diagnostics.Append(resp.Plan.GetAttribute(ctx, prefPath, &pref)...)
+	if resp.Diagnostics.HasError() || !configPref.IsNull() ||
+		mode.IsNull() || mode.IsUnknown() || mode.ValueString() == "disabled" ||
+		pref.ValueString() != "disabled" {
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, prefPath, types.StringValue("manual"))...)
 }
 
 // keepPriorUnconfigured returns plan with every attribute that is unknown in

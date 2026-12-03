@@ -115,12 +115,14 @@ type wanResourceModel struct {
 	Enabled               types.Bool   `tfsdk:"enabled"`
 	IPAliases             types.List   `tfsdk:"ip_aliases"`
 	SettingPreference     types.String `tfsdk:"setting_preference"`
+	SLAID                 types.String `tfsdk:"sla_id"`
 	IPv6SettingPreference types.String `tfsdk:"ipv6_setting_preference"`
 	SingleNetworkLAN      types.String `tfsdk:"single_network_lan"`
 	MACOverrideEnabled    types.Bool   `tfsdk:"mac_override_enabled"`
 	InterfaceMTU          types.Int64  `tfsdk:"interface_mtu"`
 	InterfaceMTUEnabled   types.Bool   `tfsdk:"interface_mtu_enabled"`
 	Dslite                types.Object `tfsdk:"dslite"`
+	Static                types.Object `tfsdk:"static"`
 
 	// Provider Capabilities
 	ProviderCapabilities types.Object `tfsdk:"provider_capabilities"`
@@ -150,6 +152,21 @@ func (m wanDsliteModel) AttributeTypes() map[string]attr.Type {
 	return map[string]attr.Type{
 		"remote_host":      types.StringType,
 		"remote_host_auto": types.BoolType,
+	}
+}
+
+// wanStaticModel describes the static address nested object (wan_ip, wan_netmask, wan_gateway).
+type wanStaticModel struct {
+	IP      types.String `tfsdk:"ip"`
+	Netmask types.String `tfsdk:"netmask"`
+	Gateway types.String `tfsdk:"gateway"`
+}
+
+func (m wanStaticModel) AttributeTypes() map[string]attr.Type {
+	return map[string]attr.Type{
+		"ip":      types.StringType,
+		"netmask": types.StringType,
+		"gateway": types.StringType,
 	}
 }
 
@@ -251,6 +268,8 @@ func (m dnsIPv6Model) AttributeTypes() map[string]attr.Type {
 type dnsModel struct {
 	Primary    types.String `tfsdk:"primary"`
 	Secondary  types.String `tfsdk:"secondary"`
+	Tertiary   types.String `tfsdk:"tertiary"`
+	Quaternary types.String `tfsdk:"quaternary"`
 	Preference types.String `tfsdk:"preference"`
 	IPv6       types.Object `tfsdk:"ipv6"`
 }
@@ -259,6 +278,8 @@ func (m dnsModel) AttributeTypes() map[string]attr.Type {
 	return map[string]attr.Type{
 		"primary":    types.StringType,
 		"secondary":  types.StringType,
+		"tertiary":   types.StringType,
+		"quaternary": types.StringType,
 		"preference": types.StringType,
 		"ipv6":       types.ObjectType{AttrTypes: dnsIPv6Model{}.AttributeTypes()},
 	}
@@ -602,6 +623,36 @@ func (r *wanResource) Schema(
 							validators.IPv4Validator(),
 						},
 					},
+					"tertiary": schema.StringAttribute{
+						Optional: true,
+						Computed: true,
+						MarkdownDescription: "Third DNS server (IPv4). Taken from the controller " +
+							"when not set; set it to `\"\"` to clear it.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							stringvalidator.Any(
+								stringvalidator.OneOf(""),
+								validators.IPv4Validator(),
+							),
+						},
+					},
+					"quaternary": schema.StringAttribute{
+						Optional: true,
+						Computed: true,
+						MarkdownDescription: "Fourth DNS server (IPv4). Taken from the controller " +
+							"when not set; set it to `\"\"` to clear it.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							stringvalidator.Any(
+								stringvalidator.OneOf(""),
+								validators.IPv4Validator(),
+							),
+						},
+					},
 					"preference": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
@@ -936,6 +987,16 @@ func (r *wanResource) Schema(
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
+			"sla_id": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "ID of the WAN SLA profile (`unifi_wan_sla`) that decides whether this WAN is usable. " +
+					"When the profile is down, the WAN is taken out of load balancing or failover. Taken from the controller " +
+					"when not set; set it to `\"\"` to detach the profile.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
 			"ipv6_setting_preference": schema.StringAttribute{
 				Optional:            true,
 				Computed:            true,
@@ -1012,6 +1073,50 @@ func (r *wanResource) Schema(
 						MarkdownDescription: "Whether the DS-Lite AFTR remote host is detected automatically.",
 						PlanModifiers: []planmodifier.Bool{
 							boolplanmodifier.UseStateForUnknown(),
+						},
+					},
+				},
+			},
+			"static": schema.SingleNestedAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Static IPv4 address of the WAN, used when `type` is `static`. " +
+					"Taken from the controller when not set, so an adopted WAN keeps its address.",
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
+				Attributes: map[string]schema.Attribute{
+					"ip": schema.StringAttribute{
+						Optional:            true,
+						Computed:            true,
+						MarkdownDescription: "The IPv4 address of the WAN.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							validators.IPv4Validator(),
+						},
+					},
+					"netmask": schema.StringAttribute{
+						Optional:            true,
+						Computed:            true,
+						MarkdownDescription: "The subnet mask of the WAN, in dotted form (for example `255.255.255.0`).",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							validators.IPv4Validator(),
+						},
+					},
+					"gateway": schema.StringAttribute{
+						Optional:            true,
+						Computed:            true,
+						MarkdownDescription: "The IPv4 gateway of the WAN.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							validators.IPv4Validator(),
 						},
 					},
 				},
@@ -1370,6 +1475,9 @@ func (r *wanResource) overlayConfig(
 	if !config.SettingPreference.IsNull() {
 		state.SettingPreference = plan.SettingPreference
 	}
+	if !config.SLAID.IsNull() {
+		state.SLAID = plan.SLAID
+	}
 	if !config.IPv6SettingPreference.IsNull() {
 		state.IPv6SettingPreference = plan.IPv6SettingPreference
 	}
@@ -1384,6 +1492,7 @@ func (r *wanResource) overlayConfig(
 	// result matches the plan (#281). A leaf not set in config is unknown in
 	// the create plan and so keeps the controller's value.
 	state.Dslite = util.OverlayKnownObject(ctx, plan.Dslite, state.Dslite)
+	state.Static = util.OverlayKnownObject(ctx, plan.Static, state.Static)
 }
 
 func (r *wanResource) Read(
@@ -1505,7 +1614,7 @@ var wanDiffOptions = unifi.DiffOptions{
 	Groups: [][]string{
 		{"wan_vlan_enabled", "wan_vlan"},
 		{"wan_egress_qos_enabled", "wan_egress_qos"},
-		{"wan_dns1", "wan_dns2", "wan_dns_preference"},
+		{"wan_dns1", "wan_dns2", "wan_dns3", "wan_dns4", "wan_dns_preference"},
 		{"wan_ipv6_dns1", "wan_ipv6_dns2", "wan_ipv6_dns_preference"},
 		{"wan_dhcp_cos", "wan_dhcp_options"},
 		{"wan_dhcpv6_cos", "wan_dhcpv6_options", "ipv6_wan_delegation_type"},
@@ -1514,6 +1623,7 @@ var wanDiffOptions = unifi.DiffOptions{
 		{"upnp_enabled", "upnp_wan_interface", "upnp_nat_pmp_enabled", "upnp_secure_mode"},
 		{"wan_load_balance_type", "wan_load_balance_weight", "wan_failover_priority"},
 		{"igmp_proxy_for", "igmp_proxy_upstream"},
+		{"wan_ip", "wan_netmask", "wan_gateway"},
 	},
 }
 
@@ -1606,6 +1716,7 @@ func (r *wanResource) Update(
 	// The controller can force dslite.remote_host_auto to true, so state keeps
 	// the planned DS-Lite values until the next Read (#281).
 	result.Dslite = util.OverlayKnownObject(ctx, merged.Dslite, result.Dslite)
+	result.Static = util.OverlayKnownObject(ctx, merged.Static, result.Static)
 
 	// Save updated data into Terraform state. Identity is immutable once set:
 	// carry the incoming identity through unchanged, deriving a fresh one from
@@ -1787,6 +1898,14 @@ func (r *wanResource) modelToNetwork(
 			}
 			if !dns.Secondary.IsNull() && !dns.Secondary.IsUnknown() {
 				network.WANDNS2 = dns.Secondary.ValueStringPointer()
+			}
+			// A known "" is sent as is: go-unifi leaves a nil pointer off the request
+			// and sends "" to clear the server.
+			if !dns.Tertiary.IsNull() && !dns.Tertiary.IsUnknown() {
+				network.WANDNS3 = dns.Tertiary.ValueStringPointer()
+			}
+			if !dns.Quaternary.IsNull() && !dns.Quaternary.IsUnknown() {
+				network.WANDNS4 = dns.Quaternary.ValueStringPointer()
 			}
 			if !dns.Preference.IsNull() && !dns.Preference.IsUnknown() {
 				network.WANDNSPreference = dns.Preference.ValueStringPointer()
@@ -1985,6 +2104,9 @@ func (r *wanResource) modelToNetwork(
 	if !model.SettingPreference.IsNull() && !model.SettingPreference.IsUnknown() {
 		network.SettingPreference = model.SettingPreference.ValueStringPointer()
 	}
+	if !model.SLAID.IsNull() && !model.SLAID.IsUnknown() {
+		network.WANSla = model.SLAID.ValueStringPointer()
+	}
 	if !model.IPv6SettingPreference.IsNull() && !model.IPv6SettingPreference.IsUnknown() {
 		network.IPV6SettingPreference = model.IPv6SettingPreference.ValueStringPointer()
 	}
@@ -2012,6 +2134,20 @@ func (r *wanResource) modelToNetwork(
 		}
 		if !dslite.RemoteHostAuto.IsNull() && !dslite.RemoteHostAuto.IsUnknown() {
 			network.WANDsliteRemoteHostAuto = dslite.RemoteHostAuto.ValueBool()
+		}
+	}
+
+	static, ok, d := util.ObjectAs[wanStaticModel](ctx, model.Static)
+	diags.Append(d...)
+	if ok {
+		if !static.IP.IsNull() && !static.IP.IsUnknown() {
+			network.WANIP = static.IP.ValueStringPointer()
+		}
+		if !static.Netmask.IsNull() && !static.Netmask.IsUnknown() {
+			network.WANNetmask = static.Netmask.ValueStringPointer()
+		}
+		if !static.Gateway.IsNull() && !static.Gateway.IsUnknown() {
+			network.WANGateway = static.Gateway.ValueStringPointer()
 		}
 	}
 
@@ -2048,6 +2184,17 @@ func dnsAddrValue(p *string) types.String {
 		return types.StringNull()
 	}
 	return types.StringValue(*p)
+}
+
+// dnsOptionalAddrValue is dnsAddrValue for an Optional+Computed address: a configured ""
+// (clear the server) stays "" when the controller answers with an empty value, so the applied
+// state matches the plan.
+func dnsOptionalAddrValue(p *string, prior types.String) types.String {
+	if (p == nil || *p == "") && !prior.IsNull() && !prior.IsUnknown() &&
+		prior.ValueString() == "" {
+		return prior
+	}
+	return dnsAddrValue(p)
 }
 
 // networkToModel converts from unifi.Network to Terraform model.
@@ -2133,6 +2280,7 @@ func (r *wanResource) networkToModel(
 
 	// DNS Settings — only populate if model already has it or API has data
 	hasDNSData := network.WANDNS1 != nil || network.WANDNS2 != nil ||
+		network.WANDNS3 != nil || network.WANDNS4 != nil ||
 		network.WANIPV6DNS1 != nil || network.WANIPV6DNS2 != nil ||
 		network.WANDNSPreference != nil || network.WANIPV6DNSPreference != nil
 	if !model.DNS.IsNull() || hasDNSData {
@@ -2146,6 +2294,20 @@ func (r *wanResource) networkToModel(
 		}
 		if network.WANDNS2 != nil {
 			currentDNS.Secondary = dnsAddrValue(network.WANDNS2)
+		}
+		// tertiary and quaternary are Optional+Computed: an empty answer keeps a configured "",
+		// otherwise reads as null, and a value still unknown after apply becomes null.
+		if network.WANDNS3 != nil {
+			currentDNS.Tertiary = dnsOptionalAddrValue(network.WANDNS3, currentDNS.Tertiary)
+		}
+		if network.WANDNS4 != nil {
+			currentDNS.Quaternary = dnsOptionalAddrValue(network.WANDNS4, currentDNS.Quaternary)
+		}
+		if currentDNS.Tertiary.IsUnknown() {
+			currentDNS.Tertiary = types.StringNull()
+		}
+		if currentDNS.Quaternary.IsUnknown() {
+			currentDNS.Quaternary = types.StringNull()
 		}
 		if network.WANDNSPreference != nil {
 			currentDNS.Preference = types.StringValue(*network.WANDNSPreference)
@@ -2361,6 +2523,7 @@ func (r *wanResource) networkToModel(
 		model.Enabled = types.BoolValue(true)
 	}
 	model.SettingPreference = types.StringPointerValue(network.SettingPreference)
+	model.SLAID = types.StringPointerValue(network.WANSla)
 	model.IPv6SettingPreference = types.StringPointerValue(network.IPV6SettingPreference)
 	model.SingleNetworkLAN = types.StringPointerValue(network.SingleNetworkLan)
 	model.MACOverrideEnabled = types.BoolValue(network.MACOverrideEnabled)
@@ -2372,6 +2535,15 @@ func (r *wanResource) networkToModel(
 	})
 	diags.Append(d...)
 	model.Dslite = dsliteObj
+	// The address leaves are Optional+Computed: the controller keeps "" for a WAN without a
+	// static address, which reads as null.
+	staticObj, d := types.ObjectValueFrom(ctx, wanStaticModel{}.AttributeTypes(), wanStaticModel{
+		IP:      dnsAddrValue(network.WANIP),
+		Netmask: dnsAddrValue(network.WANNetmask),
+		Gateway: dnsAddrValue(network.WANGateway),
+	})
+	diags.Append(d...)
+	model.Static = staticObj
 
 	// Convert IP aliases to list
 	if len(network.WANIPAliases) > 0 {
@@ -2432,6 +2604,9 @@ func applyWANDefaults(model *wanResourceModel) {
 	if model.ReportWANEvent.IsUnknown() {
 		model.ReportWANEvent = types.BoolNull()
 	}
+	if model.SLAID.IsUnknown() {
+		model.SLAID = types.StringNull()
+	}
 	if model.Enabled.IsUnknown() {
 		model.Enabled = types.BoolNull()
 	}
@@ -2468,6 +2643,9 @@ func applyWANDefaults(model *wanResourceModel) {
 	}
 	if model.Dslite.IsNull() || model.Dslite.IsUnknown() {
 		model.Dslite = types.ObjectNull(wanDsliteModel{}.AttributeTypes())
+	}
+	if model.Static.IsNull() || model.Static.IsUnknown() {
+		model.Static = types.ObjectNull(wanStaticModel{}.AttributeTypes())
 	}
 	// List types need properly-typed null values
 	if model.IPAliases.IsNull() || model.IPAliases.IsUnknown() {

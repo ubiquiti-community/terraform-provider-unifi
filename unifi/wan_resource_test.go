@@ -481,6 +481,8 @@ func Test_dnsModel_AttributeTypes(t *testing.T) {
 			want: map[string]attr.Type{
 				"primary":    types.StringType,
 				"secondary":  types.StringType,
+				"tertiary":   types.StringType,
+				"quaternary": types.StringType,
 				"preference": types.StringType,
 				"ipv6": types.ObjectType{AttrTypes: map[string]attr.Type{
 					"primary":    types.StringType,

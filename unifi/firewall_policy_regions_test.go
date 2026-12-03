@@ -36,6 +36,8 @@ func TestFirewallPolicyRegionsRoundTrip(t *testing.T) {
 			ClientMACs:            types.ListNull(types.StringType),
 			IPs:                   types.ListNull(types.StringType),
 			WebDomains:            types.ListNull(types.StringType),
+			AppIDs:                types.SetNull(types.Int64Type),
+			AppCategoryIDs:        types.SetNull(types.Int64Type),
 			Regions:               r,
 			Port:                  types.StringNull(),
 			PortGroupID:           types.StringValue(""),

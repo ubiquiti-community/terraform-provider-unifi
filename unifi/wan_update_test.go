@@ -277,6 +277,8 @@ func Test_wanResource_Update(t *testing.T) {
 		cfg["dns"] = types.ObjectValueMust(dnsModel{}.AttributeTypes(), map[string]attr.Value{
 			"primary":    types.StringValue("198.51.100.53"),
 			"secondary":  types.StringNull(),
+			"tertiary":   types.StringNull(),
+			"quaternary": types.StringNull(),
 			"preference": types.StringNull(),
 			"ipv6":       types.ObjectNull(dnsIPv6Model{}.AttributeTypes()),
 		})
