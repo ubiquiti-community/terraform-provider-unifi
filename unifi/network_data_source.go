@@ -970,8 +970,9 @@ func (d *networkDataSource) setDataSourceData(
 
 	// wan
 	{
-		wanDNS := collectNonEmptyStringPointers(network.WANDNS1, network.WANDNS2)
-		wanDNS = append(wanDNS, collectNonEmptyStrings(network.WANDNS3, network.WANDNS4)...)
+		wanDNS := collectNonEmptyStringPointers(
+			network.WANDNS1, network.WANDNS2, network.WANDNS3, network.WANDNS4,
+		)
 		var wanDNSList types.List
 		if len(wanDNS) > 0 {
 			l, d := types.ListValueFrom(ctx, types.StringType, wanDNS)

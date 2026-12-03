@@ -943,8 +943,10 @@ func (r *wanResource) Schema(
 				Validators: []validator.String{
 					stringvalidator.OneOf("auto", "manual"),
 				},
+				// A WAN stored without it gets "manual" when the controller next
+				// saves it, so a null prior stays unknown on update (#717).
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.UseNonNullStateForUnknown(),
 				},
 			},
 			"single_network_lan": schema.StringAttribute{
@@ -1445,6 +1447,14 @@ func (r *wanResource) Read(
 	if id == "" {
 		network, err = r.client.GetNetworkByName(ctx, site, state.Name.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					wanIdentityModel{ID: types.StringNull(), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Client Error",
 				fmt.Sprintf("Unable to read WAN network, got error: %s", err),
@@ -1455,6 +1465,14 @@ func (r *wanResource) Read(
 		// Get the network
 		network, err = r.client.GetNetwork(ctx, site, id)
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					wanIdentityModel{ID: types.StringValue(id), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Client Error",
 				fmt.Sprintf("Unable to read WAN network, got error: %s", err),
@@ -1652,7 +1670,7 @@ func (r *wanResource) ImportState(
 	resp *resource.ImportStateResponse,
 ) {
 	// Import by ID string (terraform import CLI, or import block with id set).
-	// Formats: "site:id", "name=<name>", a bare 24-hex controller ObjectID, or
+	// Formats: "site:id", "name=<name>", a bare controller ID (ObjectID or UUID), or
 	// a plain network name.
 	if req.ID != "" {
 		var site types.String
@@ -1667,7 +1685,7 @@ func (r *wanResource) ImportState(
 		if strings.HasPrefix(req.ID, "name=") {
 			req.ID = strings.TrimPrefix(req.ID, "name=")
 			resource.ImportStatePassthroughID(ctx, path.Root("name"), req, resp)
-		} else if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(req.ID) {
+		} else if isControllerID(req.ID) {
 			identity := wanIdentityModel{ID: types.StringValue(req.ID), Site: site}
 			resp.Diagnostics.Append(
 				resp.State.SetAttribute(ctx, path.Root("id"), identity.ID)...)
