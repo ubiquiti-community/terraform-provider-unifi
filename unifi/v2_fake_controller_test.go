@@ -27,6 +27,10 @@ type v2FakeController struct {
 	fail map[string]bool
 	// bodies records the last request body per method.
 	bodies map[string]map[string]any
+	// networks answers the REST networkconf GET by the ID a request asks
+	// for. Network 11 still answers a network's old ObjectID, with the
+	// network under its new UUID.
+	networks map[string]map[string]any
 }
 
 // v2NestedCollections are the collections whose path has more than one
@@ -36,9 +40,10 @@ var v2NestedCollections = map[string]bool{"firewall/zone": true}
 func newV2FakeController(t *testing.T) (*Client, *v2FakeController) {
 	t.Helper()
 	f := &v2FakeController{
-		items:  map[string][]map[string]any{},
-		fail:   map[string]bool{},
-		bodies: map[string]map[string]any{},
+		items:    map[string][]map[string]any{},
+		fail:     map[string]bool{},
+		bodies:   map[string]map[string]any{},
+		networks: map[string]map[string]any{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +58,20 @@ func newV2FakeController(t *testing.T) (*Client, *v2FakeController) {
 		_, _ = w.Write([]byte(`{"meta":{"rc":"ok"},"data":[]}`))
 	})
 	mux.HandleFunc("/v2/api/site/default/", f.serve(t))
+	mux.HandleFunc(
+		"/api/s/default/rest/networkconf/",
+		func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			n, ok := f.networks[strings.TrimPrefix(r.URL.Path, "/api/s/default/rest/networkconf/")]
+			data := []any{}
+			if ok {
+				data = append(data, n)
+			}
+			_ = json.NewEncoder(w).
+				Encode(map[string]any{"meta": map[string]any{"rc": "ok"}, "data": data})
+		},
+	)
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -75,6 +94,13 @@ func (f *v2FakeController) serve(t *testing.T) http.HandlerFunc {
 		}
 		rest := strings.TrimPrefix(r.URL.Path, "/v2/api/site/default/")
 		coll, id, _ := strings.Cut(rest, "/")
+		// A WireGuard server's peers live under wireguard/<network>/users.
+		if parts := strings.SplitN(rest, "/", 4); parts[0] == "wireguard" && len(parts) >= 3 {
+			coll, id = strings.Join(parts[:3], "/"), ""
+			if len(parts) == 4 {
+				id = parts[3]
+			}
+		}
 		for nested := range v2NestedCollections {
 			if after, ok := strings.CutPrefix(
 				rest,

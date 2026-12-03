@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_wireguard_peer`: a peer UniFi Network 11 re-keyed to a UUID is adopted instead of dropped.** The upgrade re-keys both the peer and its server network, so the stored `network_id` lists no peers and every refresh dropped the peer from state. When the stored IDs are ObjectIDs, Read now finds the server under its new UUID and adopts the single peer with the same public key. Controllers before Network 11 are unaffected.'
+time: 2026-12-02T12:00:00.000000000Z
