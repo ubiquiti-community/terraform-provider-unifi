@@ -1107,9 +1107,12 @@ func (r *vpnServerResource) modelToNetwork(
 		IPV6Subnet:        model.SubnetIPv6.ValueStringPointer(),
 		SettingPreference: new("manual"),
 	}
-	if v := model.ClientAddress.ValueString(); v != "" {
-		network.VPNClientConfigurationRemoteIPOverrideEnabled = true
-		network.VPNClientConfigurationRemoteIPOverride = &v
+	// The flag is always sent: an update rebuilds the whole network, and a nil
+	// flag would leave an override that was removed from the configuration on.
+	clientAddress := model.ClientAddress.ValueString()
+	network.VPNClientConfigurationRemoteIPOverrideEnabled = new(clientAddress != "")
+	if clientAddress != "" {
+		network.VPNClientConfigurationRemoteIPOverride = &clientAddress
 	}
 
 	// Determine VPN type from which nested block is configured
@@ -1316,7 +1319,9 @@ func (r *vpnServerResource) networkToModel(
 	} else {
 		model.SubnetIPv6 = cidrtypes.NewIPv6PrefixNull()
 	}
-	if v := network.VPNClientConfigurationRemoteIPOverride; network.VPNClientConfigurationRemoteIPOverrideEnabled &&
+	overrideEnabled := network.VPNClientConfigurationRemoteIPOverrideEnabled
+	if v := network.VPNClientConfigurationRemoteIPOverride; overrideEnabled != nil &&
+		*overrideEnabled &&
 		v != nil &&
 		*v != "" {
 		model.ClientAddress = types.StringValue(*v)
