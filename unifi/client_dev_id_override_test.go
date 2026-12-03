@@ -2,6 +2,8 @@ package unifi
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -77,5 +79,22 @@ func TestMergeClient_DropsDevIdOverride(t *testing.T) {
 	)
 	if merged.DevIdOverride != nil {
 		t.Errorf("DevIdOverride = %d, want nil", *merged.DevIdOverride)
+	}
+}
+
+// The serialized PUT body must not carry dev_id_override either.
+func TestMergeClient_PutBodyOmitsDevIdOverride(t *testing.T) {
+	r := &clientResource{}
+	v := int64(3263)
+	merged := r.mergeClient(
+		&unifi.Client{MAC: "02:00:00:de:ad:05", DevIdOverride: &v},
+		&unifi.Client{MAC: "02:00:00:de:ad:05"},
+	)
+	body, err := json.Marshal(merged)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(body), "dev_id_override") {
+		t.Errorf("PUT body carries dev_id_override: %s", body)
 	}
 }
