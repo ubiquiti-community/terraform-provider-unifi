@@ -360,6 +360,11 @@ func TestAccSiteToSiteVPN_import(t *testing.T) {
 						"remote_subnets.0",
 						"192.0.2.0/24",
 					),
+					resource.TestCheckResourceAttr(
+						"unifi_site_to_site_vpn.test",
+						"local_subnets_mode",
+						"all",
+					),
 					resource.TestCheckResourceAttrSet("unifi_site_to_site_vpn.test", "id"),
 				),
 			},

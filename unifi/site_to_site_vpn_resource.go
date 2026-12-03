@@ -1321,7 +1321,10 @@ func (r *siteToSiteVPNResource) networkToModel(
 	diags.Append(subnetDiags...)
 	model.RemoteSubnets = subnets
 
-	model.LocalSubnetsMode = stringPtrOrNull(network.LocalVPNSubnetsMode)
+	model.LocalSubnetsMode = stringPtrOrPrevious(
+		network.LocalVPNSubnetsMode,
+		model.LocalSubnetsMode,
+	)
 	localNetworks, d := stringListOrNull(ctx, network.LocalVPNNetworkIDs, model.LocalNetworkIDs)
 	diags.Append(d...)
 	model.LocalNetworkIDs = localNetworks
@@ -1363,6 +1366,21 @@ func optInt64(v types.Int64) *int64 {
 
 // stringPtrOrNull maps an API string pointer to types.String, treating nil and the
 // empty string as null (the provider's null-vs-empty convention).
+// stringPtrOrPrevious reads a controller string that may be missing from the
+// response (older controllers, or a field that does not apply to the tunnel).
+// When the controller returns nothing, a known planned or stored value is kept
+// so the result stays consistent with the plan; a value the controller does
+// return always wins, even when it differs.
+func stringPtrOrPrevious(v *string, previous types.String) types.String {
+	if v != nil && *v != "" {
+		return types.StringValue(*v)
+	}
+	if !previous.IsNull() && !previous.IsUnknown() {
+		return previous
+	}
+	return types.StringNull()
+}
+
 func stringPtrOrNull(v *string) types.String {
 	if v == nil || *v == "" {
 		return types.StringNull()

@@ -2,6 +2,7 @@ package unifi
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
@@ -36,7 +37,7 @@ func TestSiteToSiteVPNLocalSubnets_modelToNetwork(t *testing.T) {
 		if diags.HasError() {
 			t.Fatalf("modelToNetwork: %v", diags)
 		}
-		if network.LocalVPNSubnetsMode == nil || *network.LocalVPNSubnetsMode != "selected_networks" {
+		if mode := network.LocalVPNSubnetsMode; mode == nil || *mode != "selected_networks" {
 			t.Errorf("LocalVPNSubnetsMode = %v", network.LocalVPNSubnetsMode)
 		}
 		if got := network.LocalVPNNetworkIDs; len(got) != 2 || got[0] != "net-a" ||
@@ -121,7 +122,8 @@ func TestSiteToSiteVPNLocalSubnets_networkToModel(t *testing.T) {
 			LocalNetworkIDs: types.ListUnknown(types.StringType),
 			LocalSubnets:    types.ListUnknown(types.StringType),
 		}
-		if diags := r.networkToModel(ctx, &unifi.Network{ID: "net-1"}, out, "default"); diags.HasError() {
+		diags := r.networkToModel(ctx, &unifi.Network{ID: "net-1"}, out, "default")
+		if diags.HasError() {
 			t.Fatalf("networkToModel: %v", diags)
 		}
 		if !out.LocalSubnetsMode.IsNull() || !out.LocalNetworkIDs.IsNull() ||
@@ -135,7 +137,8 @@ func TestSiteToSiteVPNLocalSubnets_networkToModel(t *testing.T) {
 		out := &siteToSiteVPNResourceModel{
 			LocalSubnets: types.ListValueMust(types.StringType, nil),
 		}
-		if diags := r.networkToModel(ctx, &unifi.Network{ID: "net-1"}, out, "default"); diags.HasError() {
+		diags := r.networkToModel(ctx, &unifi.Network{ID: "net-1"}, out, "default")
+		if diags.HasError() {
 			t.Fatalf("networkToModel: %v", diags)
 		}
 		if out.LocalSubnets.IsNull() {
@@ -208,5 +211,146 @@ func TestSiteToSiteVPNLocalSubnetsValidator(t *testing.T) {
 				t.Errorf("HasError = %v, want %v: %v", got, tt.wantErr, resp.Diagnostics)
 			}
 		})
+	}
+}
+
+func TestSiteToSiteVPNLocalSubnets_wireKeys(t *testing.T) {
+	ctx := context.Background()
+	r := &siteToSiteVPNResource{}
+
+	marshal := func(t *testing.T, model *siteToSiteVPNResourceModel) map[string]any {
+		t.Helper()
+		network, diags := r.modelToNetwork(ctx, model)
+		if diags.HasError() {
+			t.Fatalf("modelToNetwork: %v", diags)
+		}
+		network.Purpose = unifi.PurposeSiteVPN
+		raw, err := json.Marshal(network)
+		if err != nil {
+			t.Fatalf("json.Marshal: %v", err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
+		return got
+	}
+	base := func() *siteToSiteVPNResourceModel {
+		return &siteToSiteVPNResourceModel{
+			Name:            types.StringValue("vpn"),
+			RemoteSubnets:   strList(t, "198.51.100.0/24"),
+			LocalNetworkIDs: types.ListNull(types.StringType),
+			LocalSubnets:    types.ListNull(types.StringType),
+		}
+	}
+	const (
+		modeKey = "local_vpn_subnets_mode"
+		idsKey  = "local_vpn_networkconf_ids"
+		cidrKey = "local_vpn_subnets"
+	)
+
+	t.Run("all on create", func(t *testing.T) {
+		m := base()
+		m.LocalSubnetsMode = types.StringValue("all")
+		got := marshal(t, m)
+		if got[modeKey] != "all" {
+			t.Errorf("%s = %v, want all", modeKey, got[modeKey])
+		}
+		for _, k := range []string{idsKey, cidrKey} {
+			if _, ok := got[k]; ok {
+				t.Errorf("%s should be absent, got %v", k, got[k])
+			}
+		}
+	})
+
+	t.Run("selected networks", func(t *testing.T) {
+		m := base()
+		m.LocalSubnetsMode = types.StringValue("selected_networks")
+		m.LocalNetworkIDs = strList(t, "net-a", "net-b")
+		got := marshal(t, m)
+		if got[modeKey] != "selected_networks" {
+			t.Errorf("%s = %v", modeKey, got[modeKey])
+		}
+		ids, _ := got[idsKey].([]any)
+		if len(ids) != 2 || ids[0] != "net-a" || ids[1] != "net-b" {
+			t.Errorf("%s = %v", idsKey, got[idsKey])
+		}
+		if _, ok := got[cidrKey]; ok {
+			t.Errorf("%s should be absent", cidrKey)
+		}
+	})
+
+	t.Run("custom subnets", func(t *testing.T) {
+		m := base()
+		m.LocalSubnetsMode = types.StringValue("custom")
+		m.LocalSubnets = strList(t, "192.0.2.0/25")
+		got := marshal(t, m)
+		if got[modeKey] != "custom" {
+			t.Errorf("%s = %v", modeKey, got[modeKey])
+		}
+		cidrs, _ := got[cidrKey].([]any)
+		if len(cidrs) != 1 || cidrs[0] != "192.0.2.0/25" {
+			t.Errorf("%s = %v", cidrKey, got[cidrKey])
+		}
+		if _, ok := got[idsKey]; ok {
+			t.Errorf("%s should be absent", idsKey)
+		}
+	})
+
+	t.Run("adopted tunnel sends nothing", func(t *testing.T) {
+		m := base()
+		m.LocalSubnetsMode = types.StringNull()
+		got := marshal(t, m)
+		for _, k := range []string{modeKey, idsKey, cidrKey} {
+			if _, ok := got[k]; ok {
+				t.Errorf("%s should be absent, got %v", k, got[k])
+			}
+		}
+	})
+}
+
+func TestStringPtrOrPrevious(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		got      *string
+		previous types.String
+		want     types.String
+	}{
+		{"controller value wins", unifi.Ptr("custom"), types.StringValue("all"),
+			types.StringValue("custom")},
+		{"controller value, no previous", unifi.Ptr("all"), types.StringNull(),
+			types.StringValue("all")},
+		{"missing keeps the plan", nil, types.StringValue("all"), types.StringValue("all")},
+		{"empty keeps the plan", unifi.Ptr(""), types.StringValue("all"),
+			types.StringValue("all")},
+		{"missing and null stays null", nil, types.StringNull(), types.StringNull()},
+		{"missing and unknown becomes null", nil, types.StringUnknown(), types.StringNull()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stringPtrOrPrevious(tt.got, tt.previous); !got.Equal(tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSiteToSiteVPNLocalSubnets_modeKeptWhenControllerOmitsIt(t *testing.T) {
+	ctx := context.Background()
+	r := &siteToSiteVPNResource{}
+	out := &siteToSiteVPNResourceModel{LocalSubnetsMode: types.StringValue("all")}
+	network := &unifi.Network{ID: "net-1", Purpose: unifi.PurposeSiteVPN}
+	if diags := r.networkToModel(ctx, network, out, "default"); diags.HasError() {
+		t.Fatalf("networkToModel: %v", diags)
+	}
+	if out.LocalSubnetsMode.ValueString() != "all" {
+		t.Errorf("LocalSubnetsMode = %v, want the planned all", out.LocalSubnetsMode)
+	}
+
+	network.LocalVPNSubnetsMode = unifi.Ptr("selected_networks")
+	if diags := r.networkToModel(ctx, network, out, "default"); diags.HasError() {
+		t.Fatalf("networkToModel: %v", diags)
+	}
+	if out.LocalSubnetsMode.ValueString() != "selected_networks" {
+		t.Errorf("LocalSubnetsMode = %v, want the controller value", out.LocalSubnetsMode)
 	}
 }
