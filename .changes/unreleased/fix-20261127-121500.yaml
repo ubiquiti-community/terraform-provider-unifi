@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_site`: a site UniFi Network 11 re-keyed to a UUID is found again by its name instead of dropped.** The upgrade gives every site a new UUID ID, and the old ObjectID in state no longer matched any site, so the refresh removed the site and the next apply created a second one. When the stored ObjectID is gone, Read now takes the site with the same short name if it has a UUID. Controllers before Network 11 are unaffected (from #716)'
+time: 2026-11-27T12:15:00.000000000Z

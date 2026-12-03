@@ -3,7 +3,6 @@ package unifi
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -29,6 +28,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/ubiquiti-community/go-unifi/unifi"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/planmodifiers"
+	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/validators"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -335,7 +335,6 @@ func (r *vpnClientResource) Schema(
 							"public_key": schema.StringAttribute{
 								MarkdownDescription: "WireGuard peer public key.",
 								Required:            true,
-								Sensitive:           true,
 							},
 						},
 					},
@@ -366,10 +365,7 @@ func (r *vpnClientResource) Schema(
 							planmodifiers.StringDefaultOnCreateKeepNull("wan"),
 						},
 						Validators: []validator.String{
-							stringvalidator.RegexMatches(
-								regexp.MustCompile(`^wan[2-9]?$`),
-								"must be 'wan' or 'wan2' through 'wan9'",
-							),
+							validators.WANInterface(),
 						},
 					},
 					"dns_servers": schema.ListAttribute{
@@ -542,6 +538,17 @@ func (r *vpnClientResource) Read(
 		// Get the network by ID
 		network, err = r.client.GetNetwork(ctx, site, lookupID)
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					vpnClientIdentityModel{
+						ID:   types.StringValue(lookupID),
+						Site: types.StringValue(site),
+					},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading VPN Client",
 				"Could not read VPN client ID "+lookupID+": "+err.Error(),
@@ -552,6 +559,14 @@ func (r *vpnClientResource) Read(
 		// Get the network by name
 		network, err = r.client.GetNetworkByName(ctx, site, data.Name.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					vpnClientIdentityModel{ID: types.StringNull(), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading VPN Client",
 				"Could not read VPN client name "+data.Name.ValueString()+": "+err.Error(),
@@ -751,7 +766,7 @@ func (r *vpnClientResource) ImportState(
 		return
 	}
 
-	if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(importID) {
+	if isControllerID(importID) {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), importID)...)
 		idModel := vpnClientIdentityModel{
 			ID:   types.StringValue(importID),

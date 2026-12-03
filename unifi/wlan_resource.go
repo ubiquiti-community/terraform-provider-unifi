@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -1645,6 +1644,14 @@ func (r *wlanFrameworkResource) Read(
 	if !state.ID.IsNull() && !state.ID.IsUnknown() {
 		wlan, err = r.client.GetWLAN(ctx, site, state.ID.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					wlanIdentityModel{ID: state.ID, Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading WLAN",
 				"Could not read WLAN with ID "+state.ID.ValueString()+": "+err.Error(),
@@ -1654,6 +1661,14 @@ func (r *wlanFrameworkResource) Read(
 	} else {
 		wlan, err = r.client.GetWLANByName(ctx, site, state.Name.ValueString())
 		if err != nil {
+			if isNotFound(err) {
+				removeResourceOnRead(
+					ctx,
+					resp,
+					wlanIdentityModel{ID: types.StringNull(), Site: types.StringValue(site)},
+				)
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Error Reading WLAN",
 				"Could not read WLAN with Name "+state.Name.ValueString()+": "+err.Error(),
@@ -1923,7 +1938,7 @@ func (r *wlanFrameworkResource) ImportState(
 	rootAttributeName := "name"
 	if strings.HasPrefix(req.ID, "name=") {
 		req.ID = strings.TrimPrefix(req.ID, "name=")
-	} else if regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(req.ID) {
+	} else if isControllerID(req.ID) {
 		rootAttributeName = "id"
 	}
 

@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_device_port` and `unifi_device`: an update no longer sends `egress_rate_limit_kbps: 0` when `egress_rate_limit.kbps` is not set.** The attribute is computed, so it is unknown in the plan when left out of the configuration, and it was written as a literal `0`, which the controller rejects with `api.err.InvalidPayload` (400) even though the limit is disabled. An unknown value is now left off the request (#778, from #763 by @KoenR3)'
+time: 2026-12-02T23:00:00.000000000+01:00
