@@ -2253,7 +2253,7 @@ func Test_vpnServerResource_clientAddress(t *testing.T) {
 		if diags.HasError() {
 			t.Fatalf("unexpected diags: %v", diags)
 		}
-		if !got.VPNClientConfigurationRemoteIPOverrideEnabled {
+		if e := got.VPNClientConfigurationRemoteIPOverrideEnabled; e == nil || !*e {
 			t.Error("VPNClientConfigurationRemoteIPOverrideEnabled should be true")
 		}
 		if v := got.VPNClientConfigurationRemoteIPOverride; v == nil || *v != "vpn.example.com" {
@@ -2266,8 +2266,10 @@ func Test_vpnServerResource_clientAddress(t *testing.T) {
 		if diags.HasError() {
 			t.Fatalf("unexpected diags: %v", diags)
 		}
-		if got.VPNClientConfigurationRemoteIPOverrideEnabled {
-			t.Error("VPNClientConfigurationRemoteIPOverrideEnabled should be false")
+		// Sent as an explicit false, not left out: nil would keep an override
+		// the configuration no longer has.
+		if e := got.VPNClientConfigurationRemoteIPOverrideEnabled; e == nil || *e {
+			t.Error("VPNClientConfigurationRemoteIPOverrideEnabled should be an explicit false")
 		}
 		if got.VPNClientConfigurationRemoteIPOverride != nil {
 			t.Error("VPNClientConfigurationRemoteIPOverride should be nil")
@@ -2282,7 +2284,7 @@ func Test_vpnServerResource_clientAddress(t *testing.T) {
 			Enabled:  new(true),
 			IPSubnet: new("10.100.0.1/24"),
 			VPNType:  &vpnType,
-			VPNClientConfigurationRemoteIPOverrideEnabled: enabled,
+			VPNClientConfigurationRemoteIPOverrideEnabled: &enabled,
 			VPNClientConfigurationRemoteIPOverride:        override,
 		}
 		var m vpnServerResourceModel

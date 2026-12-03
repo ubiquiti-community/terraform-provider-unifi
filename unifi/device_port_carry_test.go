@@ -13,6 +13,7 @@ import (
 // unexposedPortOverrideFields are the DevicePortOverrides keys the port_override
 // schema does not expose, which carryUnwritableFields copies from the controller.
 var unexposedPortOverrideFields = []string{
+	"lag_idx",
 	"ld_mode",
 	"ld_status",
 	"routed_networkconf_id",
