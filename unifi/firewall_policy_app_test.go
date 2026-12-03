@@ -31,7 +31,7 @@ func int64Set(t *testing.T, ids ...int64) types.Set {
 	return s
 }
 
-func strList(v ...string) types.List {
+func appTestStrList(v ...string) types.List {
 	l, _ := types.ListValueFrom(context.Background(), types.StringType, v)
 	return l
 }
@@ -162,7 +162,7 @@ func TestFirewallPolicyAppTargetsJSON(t *testing.T) {
 
 	t.Run("IP leaves both keys off the request", func(t *testing.T) {
 		ip := firewallPolicyAppEndpoint("z2", "IP", none, none)
-		ip.IPs = strList("10.0.0.1")
+		ip.IPs = appTestStrList("10.0.0.1")
 		fp, diags := modelToFirewallPolicy(ctx, firewallPolicyAppModel(t, ip))
 		if diags.HasError() {
 			t.Fatalf("conversion: %v", diags)
@@ -336,7 +336,7 @@ func TestFirewallPolicyAppEndpointValidator(t *testing.T) {
 			name: "APP with ips",
 			model: func(t *testing.T) firewallPolicyEndpointModel {
 				m := firewallPolicyAppEndpoint("z", "APP", int64Set(t, 1), none)
-				m.IPs = strList("10.0.0.1")
+				m.IPs = appTestStrList("10.0.0.1")
 				return m
 			},
 			wantErr: "Conflicting Matching Target Attribute",
@@ -345,7 +345,7 @@ func TestFirewallPolicyAppEndpointValidator(t *testing.T) {
 			name: "IP with ips and no app lists",
 			model: func(t *testing.T) firewallPolicyEndpointModel {
 				m := firewallPolicyAppEndpoint("z", "IP", none, none)
-				m.IPs = strList("10.0.0.1")
+				m.IPs = appTestStrList("10.0.0.1")
 				return m
 			},
 		},
