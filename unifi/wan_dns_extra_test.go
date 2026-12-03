@@ -101,15 +101,21 @@ func Test_wanResource_dnsTertiaryQuaternary(t *testing.T) {
 			types.StringValue("198.51.100.3"),
 			types.StringValue("198.51.100.4"),
 		)
-		assertBodies(t, h.apply(h.config(cfg)),
-			`{"wan_dns1":"198.51.100.1","wan_dns3":"198.51.100.3","wan_dns4":"198.51.100.4","wan_dns_preference":"auto"}`)
+		assertBodies(
+			t,
+			h.apply(h.config(cfg)),
+			`{"wan_dns1":"198.51.100.1","wan_dns3":"198.51.100.3","wan_dns4":"198.51.100.4","wan_dns_preference":"auto"}`,
+		)
 
 		cfg["dns"] = wanDNSConfig(
 			types.StringValue("198.51.100.1"),
 			types.StringValue(""),
 			types.StringValue("198.51.100.4"),
 		)
-		assertBodies(t, h.apply(h.config(cfg)),
-			`{"wan_dns1":"198.51.100.1","wan_dns3":"","wan_dns4":"198.51.100.4","wan_dns_preference":"auto"}`)
+		assertBodies(
+			t,
+			h.apply(h.config(cfg)),
+			`{"wan_dns1":"198.51.100.1","wan_dns3":"","wan_dns4":"198.51.100.4","wan_dns_preference":"auto"}`,
+		)
 	})
 }

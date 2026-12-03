@@ -122,6 +122,7 @@ type wanResourceModel struct {
 	InterfaceMTU          types.Int64  `tfsdk:"interface_mtu"`
 	InterfaceMTUEnabled   types.Bool   `tfsdk:"interface_mtu_enabled"`
 	Dslite                types.Object `tfsdk:"dslite"`
+	Static                types.Object `tfsdk:"static"`
 
 	// Provider Capabilities
 	ProviderCapabilities types.Object `tfsdk:"provider_capabilities"`
@@ -151,6 +152,21 @@ func (m wanDsliteModel) AttributeTypes() map[string]attr.Type {
 	return map[string]attr.Type{
 		"remote_host":      types.StringType,
 		"remote_host_auto": types.BoolType,
+	}
+}
+
+// wanStaticModel describes the static address nested object (wan_ip, wan_netmask, wan_gateway).
+type wanStaticModel struct {
+	IP      types.String `tfsdk:"ip"`
+	Netmask types.String `tfsdk:"netmask"`
+	Gateway types.String `tfsdk:"gateway"`
+}
+
+func (m wanStaticModel) AttributeTypes() map[string]attr.Type {
+	return map[string]attr.Type{
+		"ip":      types.StringType,
+		"netmask": types.StringType,
+		"gateway": types.StringType,
 	}
 }
 
@@ -1061,6 +1077,50 @@ func (r *wanResource) Schema(
 					},
 				},
 			},
+			"static": schema.SingleNestedAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Static IPv4 address of the WAN, used when `type` is `static`. " +
+					"Taken from the controller when not set, so an adopted WAN keeps its address.",
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
+				Attributes: map[string]schema.Attribute{
+					"ip": schema.StringAttribute{
+						Optional:            true,
+						Computed:            true,
+						MarkdownDescription: "The IPv4 address of the WAN.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							validators.IPv4Validator(),
+						},
+					},
+					"netmask": schema.StringAttribute{
+						Optional:            true,
+						Computed:            true,
+						MarkdownDescription: "The subnet mask of the WAN, in dotted form (for example `255.255.255.0`).",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							validators.IPv4Validator(),
+						},
+					},
+					"gateway": schema.StringAttribute{
+						Optional:            true,
+						Computed:            true,
+						MarkdownDescription: "The IPv4 gateway of the WAN.",
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+						Validators: []validator.String{
+							validators.IPv4Validator(),
+						},
+					},
+				},
+			},
 			"provider_capabilities": schema.SingleNestedAttribute{
 				Optional: true,
 				Computed: true,
@@ -1432,6 +1492,7 @@ func (r *wanResource) overlayConfig(
 	// result matches the plan (#281). A leaf not set in config is unknown in
 	// the create plan and so keeps the controller's value.
 	state.Dslite = util.OverlayKnownObject(ctx, plan.Dslite, state.Dslite)
+	state.Static = util.OverlayKnownObject(ctx, plan.Static, state.Static)
 }
 
 func (r *wanResource) Read(
@@ -1562,6 +1623,7 @@ var wanDiffOptions = unifi.DiffOptions{
 		{"upnp_enabled", "upnp_wan_interface", "upnp_nat_pmp_enabled", "upnp_secure_mode"},
 		{"wan_load_balance_type", "wan_load_balance_weight", "wan_failover_priority"},
 		{"igmp_proxy_for", "igmp_proxy_upstream"},
+		{"wan_ip", "wan_netmask", "wan_gateway"},
 	},
 }
 
@@ -1654,6 +1716,7 @@ func (r *wanResource) Update(
 	// The controller can force dslite.remote_host_auto to true, so state keeps
 	// the planned DS-Lite values until the next Read (#281).
 	result.Dslite = util.OverlayKnownObject(ctx, merged.Dslite, result.Dslite)
+	result.Static = util.OverlayKnownObject(ctx, merged.Static, result.Static)
 
 	// Save updated data into Terraform state. Identity is immutable once set:
 	// carry the incoming identity through unchanged, deriving a fresh one from
@@ -2074,6 +2137,20 @@ func (r *wanResource) modelToNetwork(
 		}
 	}
 
+	static, ok, d := util.ObjectAs[wanStaticModel](ctx, model.Static)
+	diags.Append(d...)
+	if ok {
+		if !static.IP.IsNull() && !static.IP.IsUnknown() {
+			network.WANIP = static.IP.ValueStringPointer()
+		}
+		if !static.Netmask.IsNull() && !static.Netmask.IsUnknown() {
+			network.WANNetmask = static.Netmask.ValueStringPointer()
+		}
+		if !static.Gateway.IsNull() && !static.Gateway.IsUnknown() {
+			network.WANGateway = static.Gateway.ValueStringPointer()
+		}
+	}
+
 	// Convert IP aliases list
 	if !model.IPAliases.IsNull() && !model.IPAliases.IsUnknown() {
 		var ipAliases []string
@@ -2113,7 +2190,8 @@ func dnsAddrValue(p *string) types.String {
 // (clear the server) stays "" when the controller answers with an empty value, so the applied
 // state matches the plan.
 func dnsOptionalAddrValue(p *string, prior types.String) types.String {
-	if (p == nil || *p == "") && !prior.IsNull() && !prior.IsUnknown() && prior.ValueString() == "" {
+	if (p == nil || *p == "") && !prior.IsNull() && !prior.IsUnknown() &&
+		prior.ValueString() == "" {
 		return prior
 	}
 	return dnsAddrValue(p)
@@ -2457,6 +2535,15 @@ func (r *wanResource) networkToModel(
 	})
 	diags.Append(d...)
 	model.Dslite = dsliteObj
+	// The address leaves are Optional+Computed: the controller keeps "" for a WAN without a
+	// static address, which reads as null.
+	staticObj, d := types.ObjectValueFrom(ctx, wanStaticModel{}.AttributeTypes(), wanStaticModel{
+		IP:      dnsAddrValue(network.WANIP),
+		Netmask: dnsAddrValue(network.WANNetmask),
+		Gateway: dnsAddrValue(network.WANGateway),
+	})
+	diags.Append(d...)
+	model.Static = staticObj
 
 	// Convert IP aliases to list
 	if len(network.WANIPAliases) > 0 {
@@ -2556,6 +2643,9 @@ func applyWANDefaults(model *wanResourceModel) {
 	}
 	if model.Dslite.IsNull() || model.Dslite.IsUnknown() {
 		model.Dslite = types.ObjectNull(wanDsliteModel{}.AttributeTypes())
+	}
+	if model.Static.IsNull() || model.Static.IsUnknown() {
+		model.Static = types.ObjectNull(wanStaticModel{}.AttributeTypes())
 	}
 	// List types need properly-typed null values
 	if model.IPAliases.IsNull() || model.IPAliases.IsUnknown() {
