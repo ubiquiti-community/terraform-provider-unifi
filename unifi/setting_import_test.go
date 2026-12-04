@@ -439,6 +439,16 @@ var allSettingDocuments = map[string]string{
 	"igmp_snooping": fakeSettingDocuments["igmp_snooping"],
 	"global_switch": fakeSettingDocuments["global_switch"],
 	"usg":           fakeSettingDocuments["usg"],
+	"super_mgmt": `{"key":"super_mgmt","autobackup_enabled":true,
+		"autobackup_cron_expr":"0 1 * * *","autobackup_timezone":"UTC",
+		"autobackup_max_files":3,"autobackup_days":0,"autobackup_post_actions":["copy_local"],
+		"data_retention_setting_preference":"auto",
+		"data_retention_time_in_hours_for_5minutes_scale":24,
+		"data_retention_time_in_hours_for_hourly_scale":168,
+		"data_retention_time_in_hours_for_daily_scale":2160,
+		"data_retention_time_in_hours_for_monthly_scale":8760,
+		"data_retention_time_in_hours_for_others":2160,
+		"time_series_per_client_stats_enabled":true,"enable_analytics":true}`,
 }
 
 // importSettings runs ImportState for the site "default" against r, by
@@ -500,8 +510,10 @@ func TestSettingImportByIdentityReadsEverySection(t *testing.T) {
 		t.Fatalf("reading imported state: %v", d)
 	}
 	for name, section := range map[string]types.Object{
+		"auto_backup":            imported.AutoBackup,
 		"auto_speedtest":         imported.AutoSpeedtest,
 		"country":                imported.Country,
+		"data_retention":         imported.DataRetention,
 		"dpi":                    imported.Dpi,
 		"lcm":                    imported.Lcm,
 		"network_optimization":   imported.NetworkOpt,
@@ -765,7 +777,7 @@ func TestSettingUpdateWritesEveryConfiguredSection(t *testing.T) {
 			"auto_speedtest", "country", "dpi", "lcm", "network_optimization", "ntp",
 			"rsyslogd", "doh", "ips", "mgmt", "radius", "usg", "igmp_snooping",
 			"connectivity", "global_switch", "usg_geo", "ips_suppression",
-			"teleport", "magic_site_to_site_vpn",
+			"teleport", "magic_site_to_site_vpn", "super_mgmt",
 		} {
 			if !written[key] {
 				t.Errorf("update did not write the configured %s section (wrote %v)", key, fc.puts)
