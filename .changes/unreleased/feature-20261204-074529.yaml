@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_setting`: new `locale` block.** `locale.timezone` manages the site''s time zone (e.g. `Europe/Berlin`), stored by the controller as the `locale` setting. Only the timezone is written, and only when the block is configured. Read from the controller and populated on import.'
+time: 2026-12-04T12:45:29Z
