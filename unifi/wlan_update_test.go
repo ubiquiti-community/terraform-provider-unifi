@@ -264,6 +264,45 @@ func Test_wlanFrameworkResource_Update(t *testing.T) {
 			`{"minrate_na_data_rate_kbps":12000,"minrate_na_enabled":true}`)
 	})
 
+	t.Run("a disabled minrate band reads as 0, an enabled one as its rate", func(t *testing.T) {
+		h := newImportedWLANHarness(t, strings.Replace(wlanTestDocument,
+			`"minrate_ng_enabled": false`, `"minrate_ng_enabled": true`, 1))
+		for key, want := range map[string]int64{
+			"minimum_data_rate_2g_kbps": 1000,
+			"minimum_data_rate_5g_kbps": 0,
+		} {
+			var got types.Int64
+			h.state.GetAttribute(h.ctx, path.Root(key), &got)
+			if got.ValueInt64() != want {
+				t.Errorf("state %s = %v, want %d", key, got, want)
+			}
+		}
+		cfg := wlanBaseConfig()
+		delete(cfg, "passphrase")
+		h.assertEqual("plan after import", h.state.Raw, h.plan(h.config(cfg)))
+	})
+
+	t.Run("the stored rate on a disabled band enables it", func(t *testing.T) {
+		h := newAdoptedWLANHarness(t)
+		cfg := wlanBaseConfig()
+		cfg["minimum_data_rate_5g_kbps"] = types.Int64Value(6000)
+		assertBodies(t, h.apply(h.config(cfg)),
+			`{"minrate_na_data_rate_kbps":6000,"minrate_na_enabled":true}`)
+	})
+
+	// Issue #323: a band turned off with 0 is stored with the controller's
+	// default rate.
+	t.Run("0 turns a band off although the controller keeps a rate", func(t *testing.T) {
+		h := newAdoptedWLANHarness(t)
+		cfg := wlanBaseConfig()
+		cfg["minimum_data_rate_5g_kbps"] = types.Int64Value(12000)
+		h.apply(h.config(cfg))
+		h.fake.onPut = func(body map[string]any) { body["minrate_na_data_rate_kbps"] = 6000 }
+		cfg["minimum_data_rate_5g_kbps"] = types.Int64Value(0)
+		assertBodies(t, h.apply(h.config(cfg)),
+			`{"minrate_na_data_rate_kbps":0,"minrate_na_enabled":false}`)
+	})
+
 	t.Run("a changed passphrase is sent", func(t *testing.T) {
 		h := newAdoptedWLANHarness(t)
 		cfg := wlanBaseConfig()
