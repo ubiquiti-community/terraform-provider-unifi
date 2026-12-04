@@ -2004,6 +2004,10 @@ func (r *settingResource) Schema(
 					"others stay optimized. Only the attributes set in config are " +
 					"written; the others keep their controller values.",
 				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
 				Attributes: map[string]schema.Attribute{
 					"enabled": schema.BoolAttribute{
 						MarkdownDescription: "The controller's `enabled` flag for " +
@@ -2253,6 +2257,10 @@ func (r *settingResource) Schema(
 					"replaces the controller's list when set and is left untouched when " +
 					"omitted.",
 				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
 				Attributes: map[string]schema.Attribute{
 					"network_overrides": schema.ListNestedAttribute{
 						MarkdownDescription: "Colors for ports on the given network.",
@@ -3616,7 +3624,7 @@ func (r *settingResource) Update(
 		r.persistRadioAi(ctx, site, radioAiConfig, &resp.Diagnostics)
 	}
 
-	if settingSectionChanged(plan.Mdns, state.Mdns) {
+	if !config.Mdns.IsNull() && settingSectionChanged(plan.Mdns, state.Mdns) {
 		r.persistMdns(ctx, site, &plan, &resp.Diagnostics)
 	}
 
@@ -3749,6 +3757,9 @@ func (r *settingResource) readImportedSettings(
 		{&data.IgmpSnooping, (*settings.IgmpSnooping)(nil), igmpSnoopingAttrTypes},
 		{&data.Connectivity, (*settings.Connectivity)(nil), connectivityAttrTypes},
 		{&data.GlobalSwitch, (*settings.GlobalSwitch)(nil), globalSwitchAttrTypes},
+		{&data.Mdns, (*settings.Mdns)(nil), mdnsAttrTypes},
+		{&data.RadioAi, (*settings.RadioAi)(nil), radioAiAttrTypes},
+		{&data.EtherLighting, (*settings.EtherLighting)(nil), etherLightingAttrTypes},
 	} {
 		key, err := settings.GetSettingKey(section.setting)
 		if err != nil {
