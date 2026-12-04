@@ -189,6 +189,17 @@ type settingDohCustomServerModel struct {
 	ServerName types.String `tfsdk:"server_name"`
 }
 
+// settingAutoBackupModel is the auto_backup block, stored by the controller in
+// the super_mgmt setting.
+type settingAutoBackupModel struct {
+	Enabled     types.Bool   `tfsdk:"enabled"`
+	CronExpr    types.String `tfsdk:"cron_expr"`
+	Timezone    types.String `tfsdk:"timezone"`
+	MaxFiles    types.Int64  `tfsdk:"max_files"`
+	HistoryDays types.Int64  `tfsdk:"history_days"`
+	PostActions types.List   `tfsdk:"post_actions"`
+}
+
 type settingAutoSpeedtestModel struct {
 	Enabled  types.Bool   `tfsdk:"enabled"`
 	CronExpr types.String `tfsdk:"cron_expr"`
@@ -196,6 +207,18 @@ type settingAutoSpeedtestModel struct {
 
 type settingCountryModel struct {
 	Code types.Int64 `tfsdk:"code"`
+}
+
+// settingDataRetentionModel is the data_retention block, stored by the
+// controller in the super_mgmt setting.
+type settingDataRetentionModel struct {
+	SettingPreference     types.String `tfsdk:"setting_preference"`
+	FiveMinuteScaleHours  types.Int64  `tfsdk:"five_minute_scale_hours"`
+	HourlyScaleHours      types.Int64  `tfsdk:"hourly_scale_hours"`
+	DailyScaleHours       types.Int64  `tfsdk:"daily_scale_hours"`
+	MonthlyScaleHours     types.Int64  `tfsdk:"monthly_scale_hours"`
+	OtherHours            types.Int64  `tfsdk:"other_hours"`
+	PerClientStatsEnabled types.Bool   `tfsdk:"per_client_stats_enabled"`
 }
 
 type settingDpiModel struct {
@@ -320,8 +343,10 @@ type settingIpsModel struct {
 type settingResourceModel struct {
 	ID                 types.String   `tfsdk:"id"`
 	Site               types.String   `tfsdk:"site"`
+	AutoBackup         types.Object   `tfsdk:"auto_backup"`
 	AutoSpeedtest      types.Object   `tfsdk:"auto_speedtest"`
 	Country            types.Object   `tfsdk:"country"`
+	DataRetention      types.Object   `tfsdk:"data_retention"`
 	Dpi                types.Object   `tfsdk:"dpi"`
 	FirmwareUpdate     types.Object   `tfsdk:"firmware_update"`
 	Lcm                types.Object   `tfsdk:"lcm"`
@@ -484,6 +509,23 @@ var (
 	}
 	countryAttrTypes = map[string]attr.Type{
 		"code": types.Int64Type,
+	}
+	autoBackupAttrTypes = map[string]attr.Type{
+		"enabled":      types.BoolType,
+		"cron_expr":    types.StringType,
+		"timezone":     types.StringType,
+		"max_files":    types.Int64Type,
+		"history_days": types.Int64Type,
+		"post_actions": types.ListType{ElemType: types.StringType},
+	}
+	dataRetentionAttrTypes = map[string]attr.Type{
+		"setting_preference":       types.StringType,
+		"five_minute_scale_hours":  types.Int64Type,
+		"hourly_scale_hours":       types.Int64Type,
+		"daily_scale_hours":        types.Int64Type,
+		"monthly_scale_hours":      types.Int64Type,
+		"other_hours":              types.Int64Type,
+		"per_client_stats_enabled": types.BoolType,
 	}
 	dpiAttrTypes = map[string]attr.Type{
 		"enabled":                types.BoolType,
@@ -803,6 +845,66 @@ func (r *settingResource) Schema(
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
+			"auto_backup": schema.SingleNestedAttribute{
+				MarkdownDescription: "Scheduled backups of the Network application, stored by " +
+					"the controller in the console-wide `super_mgmt` setting. Fields of that setting this block does not model are " +
+					"left unchanged.",
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
+				Attributes: map[string]schema.Attribute{
+					"enabled": schema.BoolAttribute{
+						MarkdownDescription: "Whether scheduled backups are enabled. Taken from the " +
+							"controller when not set.",
+						Optional: true,
+						Computed: true,
+					},
+					"cron_expr": schema.StringAttribute{
+						MarkdownDescription: "Cron expression controlling when a backup runs (e.g. " +
+							"`0 1 * * *`). Taken from the controller when not set.",
+						Optional: true,
+						Computed: true,
+					},
+					"timezone": schema.StringAttribute{
+						MarkdownDescription: "IANA time zone `cron_expr` is evaluated in (e.g. " +
+							"`Europe/Berlin`). Taken from the controller when not set.",
+						Optional: true,
+						Computed: true,
+					},
+					"max_files": schema.Int64Attribute{
+						MarkdownDescription: "Number of backup files kept. Taken from the " +
+							"controller when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.AtLeast(1)},
+					},
+					"history_days": schema.Int64Attribute{
+						MarkdownDescription: "Days of history included in each backup; `0` backs " +
+							"up the settings only. Taken from the controller when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.AtLeast(0)},
+					},
+					"post_actions": schema.ListAttribute{
+						MarkdownDescription: "Where each backup is copied: `copy_local` and/or " +
+							"`copy_cloud`. Cannot be emptied once set. Taken from the controller " +
+							"when not set.",
+						ElementType: types.StringType,
+						Optional:    true,
+						Computed:    true,
+						Validators: []validator.List{
+							// shortcut: go-unifi omits an empty list, so [] could never be
+							// written; allow clearing once the write path sends raw keys.
+							listvalidator.SizeAtLeast(1),
+							listvalidator.ValueStringsAre(
+								stringvalidator.OneOf("copy_local", "copy_cloud"),
+							),
+						},
+					},
+				},
+			},
 			"auto_speedtest": schema.SingleNestedAttribute{
 				MarkdownDescription: "Periodic automated internet speed test settings.",
 				Optional:            true,
@@ -834,6 +936,67 @@ func (r *settingResource) Schema(
 					"code": schema.Int64Attribute{
 						MarkdownDescription: "Regulatory country code (ISO 3166-1 numeric).",
 						Required:            true,
+					},
+				},
+			},
+			"data_retention": schema.SingleNestedAttribute{
+				MarkdownDescription: "How long the controller keeps statistics, stored in the " +
+					"console-wide `super_mgmt` setting. Fields of that setting this block does not model are left unchanged.",
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
+				Attributes: map[string]schema.Attribute{
+					"setting_preference": schema.StringAttribute{
+						MarkdownDescription: "Configuration mode: `auto` or `manual`. The retention " +
+							"hours apply in `manual` mode. Taken from the controller when not set.",
+						Optional: true,
+						Computed: true,
+						Validators: []validator.String{
+							stringvalidator.OneOf("auto", "manual"),
+						},
+					},
+					"five_minute_scale_hours": schema.Int64Attribute{
+						MarkdownDescription: "Hours 5-minute statistics are kept. Taken from the controller " +
+							"when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.AtLeast(1)},
+					},
+					"hourly_scale_hours": schema.Int64Attribute{
+						MarkdownDescription: "Hours hourly statistics are kept. Taken from the controller " +
+							"when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.AtLeast(1)},
+					},
+					"daily_scale_hours": schema.Int64Attribute{
+						MarkdownDescription: "Hours daily statistics are kept. Taken from the controller " +
+							"when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.AtLeast(1)},
+					},
+					"monthly_scale_hours": schema.Int64Attribute{
+						MarkdownDescription: "Hours monthly statistics are kept. Taken from the controller " +
+							"when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.AtLeast(1)},
+					},
+					"other_hours": schema.Int64Attribute{
+						MarkdownDescription: "Hours other historical data are kept. Taken from the controller " +
+							"when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.AtLeast(1)},
+					},
+					"per_client_stats_enabled": schema.BoolAttribute{
+						MarkdownDescription: "Whether time-series statistics are kept per client. " +
+							"Taken from the controller when not set.",
+						Optional: true,
+						Computed: true,
 					},
 				},
 			},
@@ -2790,6 +2953,20 @@ func (r *settingResource) Create(
 	}
 
 	// Update each configured setting type
+	if !data.AutoBackup.IsNull() && !data.AutoBackup.IsUnknown() {
+		var m settingAutoBackupModel
+		resp.Diagnostics.Append(data.AutoBackup.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSuperMgmt(ctx, site, func(s *settings.SuperMgmt) {
+			r.autoBackupModelToSetting(&m, s)
+		}); err != nil {
+			resp.Diagnostics.AddError("Error Creating Auto Backup Setting", err.Error())
+			return
+		}
+	}
+
 	if !data.AutoSpeedtest.IsNull() && !data.AutoSpeedtest.IsUnknown() {
 		var as settingAutoSpeedtestModel
 		resp.Diagnostics.Append(data.AutoSpeedtest.As(ctx, &as, basetypes.ObjectAsOptions{})...)
@@ -2812,6 +2989,20 @@ func (r *settingResource) Create(
 		setting := r.countryModelToSetting(&m)
 		if err := r.writeSetting(ctx, site, setting); err != nil {
 			resp.Diagnostics.AddError("Error Creating Country Setting", err.Error())
+			return
+		}
+	}
+
+	if !data.DataRetention.IsNull() && !data.DataRetention.IsUnknown() {
+		var m settingDataRetentionModel
+		resp.Diagnostics.Append(data.DataRetention.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSuperMgmt(ctx, site, func(s *settings.SuperMgmt) {
+			r.dataRetentionModelToSetting(&m, s)
+		}); err != nil {
+			resp.Diagnostics.AddError("Error Creating Data Retention Setting", err.Error())
 			return
 		}
 	}
@@ -3250,6 +3441,21 @@ func (r *settingResource) Update(
 	}
 
 	// Update each configured setting type that changed (see settingSectionChanged).
+	if !config.AutoBackup.IsNull() && !plan.AutoBackup.IsNull() && !plan.AutoBackup.IsUnknown() &&
+		settingSectionChanged(plan.AutoBackup, state.AutoBackup) {
+		var m settingAutoBackupModel
+		resp.Diagnostics.Append(plan.AutoBackup.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSuperMgmt(ctx, site, func(s *settings.SuperMgmt) {
+			r.autoBackupModelToSetting(&m, s)
+		}); err != nil {
+			resp.Diagnostics.AddError("Error Updating Auto Backup Setting", err.Error())
+			return
+		}
+	}
+
 	if !config.AutoSpeedtest.IsNull() && !plan.AutoSpeedtest.IsNull() &&
 		!plan.AutoSpeedtest.IsUnknown() &&
 		settingSectionChanged(plan.AutoSpeedtest, state.AutoSpeedtest) {
@@ -3275,6 +3481,22 @@ func (r *settingResource) Update(
 		setting := r.countryModelToSetting(&m)
 		if err := r.writeSetting(ctx, site, setting); err != nil {
 			resp.Diagnostics.AddError("Error Updating Country Setting", err.Error())
+			return
+		}
+	}
+
+	if !config.DataRetention.IsNull() && !plan.DataRetention.IsNull() &&
+		!plan.DataRetention.IsUnknown() &&
+		settingSectionChanged(plan.DataRetention, state.DataRetention) {
+		var m settingDataRetentionModel
+		resp.Diagnostics.Append(plan.DataRetention.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSuperMgmt(ctx, site, func(s *settings.SuperMgmt) {
+			r.dataRetentionModelToSetting(&m, s)
+		}); err != nil {
+			resp.Diagnostics.AddError("Error Updating Data Retention Setting", err.Error())
 			return
 		}
 	}
@@ -3731,8 +3953,10 @@ func (r *settingResource) readImportedSettings(
 		setting   settings.Setting
 		attrTypes map[string]attr.Type
 	}{
+		{&data.AutoBackup, (*settings.SuperMgmt)(nil), autoBackupAttrTypes},
 		{&data.AutoSpeedtest, (*settings.AutoSpeedtest)(nil), autoSpeedtestAttrTypes},
 		{&data.Country, (*settings.Country)(nil), countryAttrTypes},
+		{&data.DataRetention, (*settings.SuperMgmt)(nil), dataRetentionAttrTypes},
 		{&data.Dpi, (*settings.Dpi)(nil), dpiAttrTypes},
 		{&data.FirmwareUpdate, (*settings.SuperFwupdate)(nil), firmwareUpdateAttrTypes},
 		{&data.Lcm, (*settings.Lcm)(nil), lcmAttrTypes},
@@ -3862,6 +4086,33 @@ func (r *settingResource) readSettings(
 
 	// Only read settings that were configured in the plan, set others to null
 
+	// Auto backup settings (super_mgmt)
+	if !data.AutoBackup.IsNull() && !data.AutoBackup.IsUnknown() {
+		_, s, err := ui.GetSetting[*settings.SuperMgmt](r.client.ApiClient, ctx, site)
+		if err != nil {
+			if !isNotFound(err) {
+				diags.AddError("Error Reading Auto Backup Setting", err.Error())
+				return
+			}
+			// The controller stores no such setting: read the section as
+			// unset so the plan writes it again.
+			data.AutoBackup = types.ObjectNull(autoBackupAttrTypes)
+		} else {
+			objValue, d := types.ObjectValueFrom(
+				ctx,
+				autoBackupAttrTypes,
+				r.autoBackupSettingToModel(s),
+			)
+			diags.Append(d...)
+			if diags.HasError() {
+				return
+			}
+			data.AutoBackup = objValue
+		}
+	} else {
+		data.AutoBackup = types.ObjectNull(autoBackupAttrTypes)
+	}
+
 	// Auto speedtest settings
 	if !data.AutoSpeedtest.IsNull() && !data.AutoSpeedtest.IsUnknown() {
 		_, asSetting, err := ui.GetSetting[*settings.AutoSpeedtest](r.client.ApiClient, ctx, site)
@@ -3910,6 +4161,33 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.Country = types.ObjectNull(countryAttrTypes)
+	}
+
+	// Data retention settings (super_mgmt)
+	if !data.DataRetention.IsNull() && !data.DataRetention.IsUnknown() {
+		_, s, err := ui.GetSetting[*settings.SuperMgmt](r.client.ApiClient, ctx, site)
+		if err != nil {
+			if !isNotFound(err) {
+				diags.AddError("Error Reading Data Retention Setting", err.Error())
+				return
+			}
+			// The controller stores no such setting: read the section as
+			// unset so the plan writes it again.
+			data.DataRetention = types.ObjectNull(dataRetentionAttrTypes)
+		} else {
+			objValue, d := types.ObjectValueFrom(
+				ctx,
+				dataRetentionAttrTypes,
+				r.dataRetentionSettingToModel(s),
+			)
+			diags.Append(d...)
+			if diags.HasError() {
+				return
+			}
+			data.DataRetention = objValue
+		}
+	} else {
+		data.DataRetention = types.ObjectNull(dataRetentionAttrTypes)
 	}
 
 	// DPI settings
@@ -6102,6 +6380,111 @@ func (r *settingResource) countryModelToSetting(m *settingCountryModel) *setting
 
 func (r *settingResource) countrySettingToModel(s *settings.Country) settingCountryModel {
 	return settingCountryModel{Code: types.Int64PointerValue(s.Code)}
+}
+
+// writeSuperMgmt applies a block's values to the stored super_mgmt document
+// and writes the keys that changed. Starting from the stored document keeps
+// the plain bools no block models (enable_analytics, multiple_sites_enabled,
+// backup_to_cloud_enabled, ...) from being sent as false.
+func (r *settingResource) writeSuperMgmt(
+	ctx context.Context,
+	site string,
+	apply func(*settings.SuperMgmt),
+) error {
+	_, stored, err := ui.GetSetting[*settings.SuperMgmt](r.client.ApiClient, ctx, site)
+	if err != nil {
+		return err
+	}
+	apply(stored)
+	return r.writeSetting(ctx, site, stored)
+}
+
+func (r *settingResource) autoBackupModelToSetting(
+	m *settingAutoBackupModel,
+	s *settings.SuperMgmt,
+) {
+	if !m.Enabled.IsNull() && !m.Enabled.IsUnknown() {
+		s.AutobackupEnabled = m.Enabled.ValueBool()
+	}
+	if !m.CronExpr.IsNull() && !m.CronExpr.IsUnknown() {
+		s.AutobackupCronExpr = m.CronExpr.ValueString()
+	}
+	if !m.Timezone.IsNull() && !m.Timezone.IsUnknown() {
+		s.AutobackupTimezone = m.Timezone.ValueString()
+	}
+	if !m.MaxFiles.IsNull() && !m.MaxFiles.IsUnknown() {
+		s.AutobackupMaxFiles = m.MaxFiles.ValueInt64Pointer()
+	}
+	if !m.HistoryDays.IsNull() && !m.HistoryDays.IsUnknown() {
+		s.AutobackupDays = m.HistoryDays.ValueInt64Pointer()
+	}
+	if !m.PostActions.IsNull() && !m.PostActions.IsUnknown() {
+		s.AutobackupPostActions = nil
+		for _, v := range m.PostActions.Elements() {
+			if a, ok := v.(types.String); ok {
+				s.AutobackupPostActions = append(s.AutobackupPostActions, a.ValueString())
+			}
+		}
+	}
+}
+
+func (r *settingResource) autoBackupSettingToModel(s *settings.SuperMgmt) settingAutoBackupModel {
+	postActions := types.ListNull(types.StringType)
+	if s.AutobackupPostActions != nil {
+		actions := make([]attr.Value, len(s.AutobackupPostActions))
+		for i, a := range s.AutobackupPostActions {
+			actions[i] = types.StringValue(a)
+		}
+		postActions = types.ListValueMust(types.StringType, actions)
+	}
+	return settingAutoBackupModel{
+		Enabled:     types.BoolValue(s.AutobackupEnabled),
+		CronExpr:    util.StringValueOrNull(s.AutobackupCronExpr),
+		Timezone:    util.StringValueOrNull(s.AutobackupTimezone),
+		MaxFiles:    types.Int64PointerValue(s.AutobackupMaxFiles),
+		HistoryDays: types.Int64PointerValue(s.AutobackupDays),
+		PostActions: postActions,
+	}
+}
+
+func (r *settingResource) dataRetentionModelToSetting(
+	m *settingDataRetentionModel,
+	s *settings.SuperMgmt,
+) {
+	if !m.SettingPreference.IsNull() && !m.SettingPreference.IsUnknown() {
+		s.DataRetentionSettingPreference = m.SettingPreference.ValueString()
+	}
+	for _, f := range []struct {
+		v   types.Int64
+		dst **int64
+	}{
+		{m.FiveMinuteScaleHours, &s.DataRetentionTimeInHoursFor5MinutesScale},
+		{m.HourlyScaleHours, &s.DataRetentionTimeInHoursForHourlyScale},
+		{m.DailyScaleHours, &s.DataRetentionTimeInHoursForDailyScale},
+		{m.MonthlyScaleHours, &s.DataRetentionTimeInHoursForMonthlyScale},
+		{m.OtherHours, &s.DataRetentionTimeInHoursForOthers},
+	} {
+		if !f.v.IsNull() && !f.v.IsUnknown() {
+			*f.dst = f.v.ValueInt64Pointer()
+		}
+	}
+	if !m.PerClientStatsEnabled.IsNull() && !m.PerClientStatsEnabled.IsUnknown() {
+		s.TimeSeriesPerClientStatsEnabled = m.PerClientStatsEnabled.ValueBool()
+	}
+}
+
+func (r *settingResource) dataRetentionSettingToModel(
+	s *settings.SuperMgmt,
+) settingDataRetentionModel {
+	return settingDataRetentionModel{
+		SettingPreference:     util.StringValueOrNull(s.DataRetentionSettingPreference),
+		FiveMinuteScaleHours:  types.Int64PointerValue(s.DataRetentionTimeInHoursFor5MinutesScale),
+		HourlyScaleHours:      types.Int64PointerValue(s.DataRetentionTimeInHoursForHourlyScale),
+		DailyScaleHours:       types.Int64PointerValue(s.DataRetentionTimeInHoursForDailyScale),
+		MonthlyScaleHours:     types.Int64PointerValue(s.DataRetentionTimeInHoursForMonthlyScale),
+		OtherHours:            types.Int64PointerValue(s.DataRetentionTimeInHoursForOthers),
+		PerClientStatsEnabled: types.BoolValue(s.TimeSeriesPerClientStatsEnabled),
+	}
 }
 
 // firmwareChannels are the release channels super_fwupdate accepts.
