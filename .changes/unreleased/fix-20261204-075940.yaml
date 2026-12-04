@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_setting`: import now reads `mdns`, `radio_ai` and `etherlighting`.** They were left null on import, so a configuration that set them to the live values planned an update that wrote them. They are now read on import like the other sections (on Network 11, `mdns` reflects the network selection the controller keeps in its global network settings), and a configuration matching the controller plans no changes. To support this, the three blocks are now Optional+Computed and keep their prior value when the configuration omits them, so removing a block from the configuration stops managing it without planning a change. A block the configuration does not set is never written. `snmp` is still not read on import.'
+time: 2026-12-04T07:59:40.287433-05:00
