@@ -45,6 +45,32 @@ var (
 	_ resource.ResourceWithValidateConfig = &firewallPolicyResource{}
 )
 
+// The controller's ICMP and ICMPv6 type names (its JSON enum values). It maps
+// a value it does not know to ANY without an error.
+var (
+	firewallPolicyICMPTypenames = []string{
+		"ANY", "ADDRESS_MASK_REPLY", "ADDRESS_MASK_REQUEST", "COMMUNICATION_PROHIBITED",
+		"DESTINATION_UNREACHABLE", "ECHO_REPLY", "ECHO_REQUEST", "FRAGMENTATION_NEEDED",
+		"HOST_PRECEDENCE_VIOLATION", "HOST_PROHIBITED", "HOST_REDIRECT", "HOST_UNKNOWN",
+		"HOST_UNREACHABLE", "IP_HEADER_BAD", "NETWORK_PROHIBITED", "NETWORK_REDIRECT",
+		"NETWORK_UNKNOWN", "NETWORK_UNREACHABLE", "PARAMETER_PROBLEM", "PORT_UNREACHABLE",
+		"PRECEDENCE_CUTOFF", "PROTOCOL_UNREACHABLE", "REDIRECT", "REQUIRED_OPTION_MISSING",
+		"ROUTER_ADVERTISEMENT", "ROUTER_SOLICITATION", "SOURCE_QUENCH", "SOURCE_ROUTE_FAILED",
+		"TIME_EXCEEDED", "TIMESTAMP_REPLY", "TIMESTAMP_REQUEST", "TOS_HOST_REDIRECT",
+		"TOS_HOST_UNREACHABLE", "TOS_NETWORK_REDIRECT", "TOS_NETWORK_UNREACHABLE",
+		"TTL_ZERO_DURING_REASSEMBLY", "TTL_ZERO_DURING_TRANSIT",
+	}
+	firewallPolicyICMPV6Typenames = []string{
+		"ANY", "ADDRESS_UNREACHABLE", "BAD_HEADER", "BEYOND_SCOPE", "COMMUNICATION_PROHIBITED",
+		"DESTINATION_UNREACHABLE", "ECHO_REPLY", "ECHO_REQUEST", "FAILED_POLICY",
+		"NEIGHBOR_ADVERTISEMENT", "NEIGHBOR_SOLICITATION", "NO_ROUTE", "PACKET_TOO_BIG",
+		"PARAMETER_PROBLEM", "PORT_UNREACHABLE", "REDIRECT", "REJECT_ROUTE",
+		"ROUTER_ADVERTISEMENT", "ROUTER_SOLICITATION", "TIME_EXCEEDED",
+		"TTL_ZERO_DURING_REASSEMBLY", "TTL_ZERO_DURING_TRANSIT", "UNKNOWN_HEADER_TYPE",
+		"UNKNOWN_OPTION",
+	}
+)
+
 // Ensure provider defined types fully satisfy list interfaces.
 var (
 	_ list.ListResource              = &firewallPolicyResource{}
@@ -95,9 +121,9 @@ type firewallPolicyModel struct {
 	Index                 types.Int64  `tfsdk:"index"`
 	CreateAllowRespond    types.Bool   `tfsdk:"create_allow_respond"`
 	IPVersion             types.String `tfsdk:"ip_version"`
-	// Firmware-managed fields the controller requires back on every PUT. They are
-	// not user-settable; the provider round-trips them so updates don't drop them
-	// (an omitted connection_state_type/icmp.typename makes the PUT fail HTTP 400).
+	// Fields the controller requires back on every PUT; the provider round-trips
+	// them so updates don't drop them (an omitted connection_state_type or
+	// icmp.typename makes the PUT fail HTTP 400).
 	ConnectionStateType types.String   `tfsdk:"connection_state_type"`
 	ConnectionStates    types.List     `tfsdk:"connection_states"`
 	ICMP                types.Object   `tfsdk:"icmp"`
@@ -107,8 +133,8 @@ type firewallPolicyModel struct {
 	Timeouts            timeouts.Value `tfsdk:"timeouts"`
 }
 
-// firewallPolicyICMPModel is the nested `icmp` object: the controller-managed
-// ICMP/ICMPv6 type matching modes that must be round-tripped on every PUT.
+// firewallPolicyICMPModel is the nested `icmp` object: the ICMP/ICMPv6 type
+// matched, which must be round-tripped on every PUT.
 type firewallPolicyICMPModel struct {
 	Typename   types.String `tfsdk:"typename"`
 	V6Typename types.String `tfsdk:"v6_typename"`
@@ -798,22 +824,31 @@ func (r *firewallPolicyResource) Schema(
 				},
 			},
 			"icmp": schema.SingleNestedAttribute{
-				MarkdownDescription: "ICMP type matching modes. Managed by the UniFi controller; the provider round-trips them so updates are accepted.",
+				MarkdownDescription: "The ICMP and ICMPv6 type to match. Taken from the controller when not set; a new policy matches `ANY`.",
+				Optional:            true,
 				Computed:            true,
 				PlanModifiers: []planmodifier.Object{
 					objectplanmodifier.UseStateForUnknown(),
 				},
 				Attributes: map[string]schema.Attribute{
 					"typename": schema.StringAttribute{
-						MarkdownDescription: "ICMP type matching mode. Managed by the UniFi controller; the provider round-trips it so updates are accepted.",
+						MarkdownDescription: "The ICMP type matched when `protocol` is `icmp`, e.g. `ECHO_REQUEST`, or `ANY`. Any other value requires `protocol = \"icmp\"`. Taken from the controller when not set.",
+						Optional:            true,
 						Computed:            true,
+						Validators: []validator.String{
+							stringvalidator.OneOf(firewallPolicyICMPTypenames...),
+						},
 						PlanModifiers: []planmodifier.String{
 							stringplanmodifier.UseStateForUnknown(),
 						},
 					},
 					"v6_typename": schema.StringAttribute{
-						MarkdownDescription: "ICMPv6 type matching mode. Managed by the UniFi controller; the provider round-trips it so updates are accepted.",
+						MarkdownDescription: "The ICMPv6 type matched when `protocol` is `icmpv6`, e.g. `NEIGHBOR_SOLICITATION`, or `ANY`. Any other value requires `protocol = \"icmpv6\"`. Taken from the controller when not set.",
+						Optional:            true,
 						Computed:            true,
+						Validators: []validator.String{
+							stringvalidator.OneOf(firewallPolicyICMPV6Typenames...),
+						},
 						PlanModifiers: []planmodifier.String{
 							stringplanmodifier.UseStateForUnknown(),
 						},
