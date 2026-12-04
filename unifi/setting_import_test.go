@@ -419,6 +419,7 @@ var allSettingDocuments = map[string]string{
 	"country":        `{"key":"country","code":840}`,
 	"lcm": `{"key":"lcm","enabled":true,"brightness":80,"idle_timeout":300,"sync":true,
 		"touch_event":true}`,
+	"locale":               `{"key":"locale","timezone":"Europe/Berlin"}`,
 	"network_optimization": `{"key":"network_optimization","enabled":true}`,
 	"teleport":             `{"key":"teleport","enabled":true}`,
 	"magic_site_to_site_vpn": `{"key":"magic_site_to_site_vpn","enabled":true,
@@ -504,6 +505,7 @@ func TestSettingImportByIdentityReadsEverySection(t *testing.T) {
 		"country":                imported.Country,
 		"dpi":                    imported.Dpi,
 		"lcm":                    imported.Lcm,
+		"locale":                 imported.Locale,
 		"network_optimization":   imported.NetworkOpt,
 		"teleport":               imported.Teleport,
 		"magic_site_to_site_vpn": imported.MagicSiteToSiteVpn,
@@ -765,7 +767,7 @@ func TestSettingUpdateWritesEveryConfiguredSection(t *testing.T) {
 			"auto_speedtest", "country", "dpi", "lcm", "network_optimization", "ntp",
 			"rsyslogd", "doh", "ips", "mgmt", "radius", "usg", "igmp_snooping",
 			"connectivity", "global_switch", "usg_geo", "ips_suppression",
-			"teleport", "magic_site_to_site_vpn",
+			"teleport", "magic_site_to_site_vpn", "locale",
 		} {
 			if !written[key] {
 				t.Errorf("update did not write the configured %s section (wrote %v)", key, fc.puts)
