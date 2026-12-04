@@ -2923,7 +2923,9 @@ func (r *networkResource) networkToModel(
 		diags.Append(d...)
 		model.IPv6 = ipv6Obj
 		model.LteLan = types.BoolPointerValue(network.LteLanEnabled)
-		model.DomainName = types.StringPointerValue(network.DomainName)
+		// A network without a domain name stores "", which domain_name rejects;
+		// read it as null so an imported network's generated config validates.
+		model.DomainName = stringPtrOrNull(network.DomainName)
 	}
 
 	// Determine if this is an import. On import only the ID/identity is seeded into
