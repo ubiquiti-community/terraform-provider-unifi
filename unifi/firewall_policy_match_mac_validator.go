@@ -23,7 +23,7 @@ import (
 // A CLIENT target already matches the clients in client_macs by MAC, so the
 // flag has no meaning there; a plan-time error is clearer than a perpetual
 // diff. `mac` is only meaningful together with match_mac on an IP source, so
-// it is rejected anywhere else.
+// it is rejected anywhere else. It also checks the ICMP type against protocol.
 func (r *firewallPolicyResource) ValidateConfig(
 	ctx context.Context,
 	req resource.ValidateConfigRequest,
@@ -79,6 +79,8 @@ func (r *firewallPolicyResource) ValidateConfig(
 				"(matching_target = \"IP\", match_mac = true). Remove mac from destination.",
 		)
 	}
+
+	validateFirewallPolicyICMPType(ctx, req, resp)
 }
 
 // validateFirewallPolicySourceMAC checks the source IP/MAC binding: match_mac
