@@ -2,6 +2,7 @@ package unifi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -306,19 +307,6 @@ func (h *pskWOHarness) stateKey(s *pskWOState) string {
 	return *key
 }
 
-// marked reports whether the private state carries the write-only marker.
-func (h *pskWOHarness) marked(s *pskWOState) bool {
-	h.t.Helper()
-	if len(s.private) == 0 {
-		return false
-	}
-	var data map[string][]byte
-	if err := json.Unmarshal(s.private, &data); err != nil {
-		h.t.Fatalf("private state %q: %v", s.private, err)
-	}
-	return string(data[presharedKeyWOMarkerKey]) == "true"
-}
-
 // importedState is what an import leaves: the identifying attributes only, no
 // private state.
 func (h *pskWOHarness) importedState(created *pskWOState) *pskWOState {
@@ -330,6 +318,23 @@ func (h *pskWOHarness) importedState(created *pskWOState) *pskWOState {
 		},
 		identity: created.identity,
 	}
+}
+
+// responseKey returns the preshared_key of the state an apply returned,
+// "<no state>" when it returned none, as a failed create does.
+func (h *pskWOHarness) responseKey(resp *tfprotov6.ApplyResourceChangeResponse) string {
+	h.t.Helper()
+	if resp.NewState == nil {
+		return "<no state>"
+	}
+	v, err := resp.NewState.Unmarshal(h.stateType)
+	if err != nil {
+		h.t.Fatalf("unmarshal state: %v", err)
+	}
+	if v.IsNull() {
+		return "<no state>"
+	}
+	return h.stateKey(&pskWOState{attrs: h.attrsOf(resp.NewState)})
 }
 
 func (h *pskWOHarness) requireStateKey(s *pskWOState, step, want string) {
@@ -351,36 +356,27 @@ func TestWireguardPeerPresharedKeyWO_refresh(t *testing.T) {
 		t.Fatalf("key sent on create = %q, want the write-only value", got)
 	}
 	h.requireStateKey(created, "create", "<null>")
-	if !h.marked(created) {
-		t.Fatalf("create left no write-only marker, private state %q", created.private)
-	}
 
 	// The controller returns the key in clear text, yet refreshes keep it out
-	// of state and keep the marker, however many there are.
+	// of state, however many there are.
 	if h.controller.storedKey() != pskWOSecret {
 		t.Fatalf("controller key = %q, want the write-only value", h.controller.storedKey())
 	}
 	refreshed := created
 	for i := range 2 {
 		refreshed = h.refresh(refreshed)
-		h.requireStateKey(refreshed, "refresh", "<null>")
-		if !h.marked(refreshed) {
-			t.Fatalf("refresh %d dropped the marker, private state %q", i, refreshed.private)
-		}
+		h.requireStateKey(refreshed, fmt.Sprintf("refresh %d", i), "<null>")
 	}
 }
 
-// Without the marker, Read mirrors the controller's key only into a
-// preshared_key the prior state already holds. An imported peer and a state
-// written before the marker existed hold none, so the key stays out of state.
-func TestWireguardPeerPresharedKeyWO_refreshWithoutMarker(t *testing.T) {
+// Read mirrors the controller's key only into a preshared_key the prior state
+// already holds. An imported peer and a state without the attribute hold none,
+// so the key stays out of state.
+func TestWireguardPeerPresharedKeyWO_refreshFromState(t *testing.T) {
 	t.Run("preshared_key is mirrored", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config("stateful-psk", nil))
 		h.requireStateKey(created, "create", "stateful-psk")
-		if h.marked(created) {
-			t.Errorf("create with preshared_key set a marker, private state %q", created.private)
-		}
 		h.controller.mu.Lock()
 		h.controller.peers["peer-1"]["preshared_key"] = "rotated-in-ui"
 		h.controller.mu.Unlock()
@@ -392,23 +388,35 @@ func TestWireguardPeerPresharedKeyWO_refreshWithoutMarker(t *testing.T) {
 		wo := h.apply(nil, h.config(nil, pskWOSecret))
 		imported := h.refresh(h.importedState(wo))
 		h.requireStateKey(imported, "import refresh", "<null>")
-		if h.marked(imported) {
-			t.Errorf("import refresh set a marker, private state %q", imported.private)
-		}
 	})
 
-	t.Run("state written before the marker stays null", func(t *testing.T) {
+	t.Run("imported peer is managed once preshared_key is configured", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		wo := h.apply(nil, h.config(nil, pskWOSecret))
+		imported := h.refresh(h.importedState(wo))
+		applied := h.apply(imported, h.config(pskWOSecret, nil))
+		h.requireStateKey(applied, "apply", pskWOSecret)
+		h.requireStateKey(h.refresh(applied), "refresh", pskWOSecret)
+	})
+
+	t.Run("imported peer moves to preshared_key_wo", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		wo := h.apply(nil, h.config(nil, pskWOSecret))
+		imported := h.refresh(h.importedState(wo))
+		applied := h.apply(imported, h.config(nil, pskWOSecret))
+		h.requireStateKey(applied, "apply", "<null>")
+		h.requireStateKey(h.refresh(applied), "refresh", "<null>")
+	})
+
+	t.Run("state without private state stays null", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config(nil, pskWOSecret))
-		legacy := &pskWOState{attrs: created.attrs, identity: created.identity}
-		refreshed := h.refresh(legacy)
+		bare := &pskWOState{attrs: created.attrs, identity: created.identity}
+		refreshed := h.refresh(bare)
 		h.requireStateKey(refreshed, "refresh", "<null>")
 
 		applied := h.apply(refreshed, h.config(nil, pskWOSecret))
 		h.requireStateKey(applied, "apply", "<null>")
-		if !h.marked(applied) {
-			t.Fatalf("apply left no marker, private state %q", applied.private)
-		}
 		h.requireStateKey(h.refresh(applied), "refresh after apply", "<null>")
 	})
 }
@@ -444,6 +452,29 @@ func TestWireguardPeerPresharedKey_unmanagedKeyStaysOutOfState(t *testing.T) {
 		}
 	})
 
+	t.Run("state holding a mirrored key is cleared by the next apply", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		created := h.apply(nil, h.config(nil, nil))
+		h.controller.mu.Lock()
+		h.controller.peers["peer-1"]["preshared_key"] = "set-in-the-ui"
+		h.controller.mu.Unlock()
+
+		// What an earlier provider version stored after such a refresh.
+		polluted := &pskWOState{attrs: map[string]tftypes.Value{}, identity: created.identity}
+		for k, v := range created.attrs {
+			polluted.attrs[k] = v
+		}
+		polluted.attrs["preshared_key"] = h.str("set-in-the-ui")
+		h.requireStateKey(h.refresh(polluted), "refresh", "set-in-the-ui")
+
+		applied := h.apply(polluted, h.config(nil, nil))
+		h.requireStateKey(applied, "apply", "<null>")
+		if got := h.controller.storedKey(); got != "set-in-the-ui" {
+			t.Errorf("controller key = %q, want the key set in the UI preserved", got)
+		}
+		h.requireStateKey(h.refresh(applied), "refresh after apply", "<null>")
+	})
+
 	t.Run("a managed key removed on the controller reads back null", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config("stateful-psk", nil))
@@ -454,80 +485,98 @@ func TestWireguardPeerPresharedKey_unmanagedKeyStaysOutOfState(t *testing.T) {
 	})
 }
 
-// Update keeps the marker while preshared_key_wo is configured and removes it
-// when the key moves to the stateful attribute or is no longer managed.
+// Update keeps the key out of state while preshared_key_wo is configured, and
+// follows the key when it moves between the two attributes or is dropped.
 func TestWireguardPeerPresharedKeyWO_update(t *testing.T) {
-	t.Run("marker kept across an update", func(t *testing.T) {
+	t.Run("stays out of state across an update", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config(nil, pskWOSecret))
 		cfg := h.config(nil, pskWOSecret)
 		cfg["name"] = h.str("renamed")
 		updated := h.apply(created, cfg)
-		if !h.marked(updated) {
-			t.Fatalf("update dropped the marker, private state %q", updated.private)
+		h.requireStateKey(updated, "update", "<null>")
+		if got := h.controller.lastSentKey(); got != pskWOSecret {
+			t.Errorf("key sent on update = %q, want the write-only value", got)
 		}
 		h.requireStateKey(h.refresh(updated), "refresh", "<null>")
 	})
 
-	t.Run("marker removed when the key moves to preshared_key", func(t *testing.T) {
+	t.Run("preshared_key to preshared_key_wo", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		created := h.apply(nil, h.config("stateful-psk", nil))
+		updated := h.apply(created, h.config(nil, pskWOSecret))
+		h.requireStateKey(updated, "update", "<null>")
+		if got := h.controller.storedKey(); got != pskWOSecret {
+			t.Errorf("controller key = %q, want the write-only value", got)
+		}
+		h.requireStateKey(h.refresh(updated), "refresh", "<null>")
+	})
+
+	t.Run("preshared_key_wo to preshared_key", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config(nil, pskWOSecret))
 		updated := h.apply(created, h.config("stateful-psk", nil))
-		if h.marked(updated) {
-			t.Errorf("update left the marker, private state %q", updated.private)
-		}
 		h.requireStateKey(updated, "update", "stateful-psk")
 		h.requireStateKey(h.refresh(updated), "refresh", "stateful-psk")
 	})
 
-	t.Run("marker removed when no key is configured", func(t *testing.T) {
+	t.Run("preshared_key_wo to no key", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config(nil, pskWOSecret))
 		cfg := h.config(nil, nil)
 		cfg["name"] = h.str("renamed")
 		updated := h.apply(created, cfg)
-		if h.marked(updated) {
-			t.Errorf("update left the marker, private state %q", updated.private)
-		}
+		h.requireStateKey(updated, "update", "<null>")
 		if got := h.controller.lastSentKey(); got != "" {
 			t.Errorf("key sent on update = %q, want it left off the wire", got)
 		}
+		h.requireStateKey(h.refresh(updated), "refresh", "<null>")
 	})
 }
 
-// A write the controller refuses leaves the private state as it was: the
-// framework returns it for a failed apply too, so a marker written before the
-// call would claim a key the controller never received, and the next refresh
-// would hide the drift for good.
-func TestWireguardPeerPresharedKeyWO_failedWriteKeepsMarker(t *testing.T) {
-	t.Run("update from preshared_key to preshared_key_wo", func(t *testing.T) {
-		h := newPskWOHarness(t)
-		created := h.apply(nil, h.config("stateful-psk", nil))
-
+// A write the controller refuses never puts a key in state: not on create, and
+// not on an update, whose returned state is the prior one.
+func TestWireguardPeerPresharedKeyWO_failedWrite(t *testing.T) {
+	failWrites := func(h *pskWOHarness) {
 		h.controller.mu.Lock()
 		h.controller.failWrites = true
 		h.controller.mu.Unlock()
+	}
+
+	t.Run("create", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		failWrites(h)
+
+		resp := h.applyRaw(nil, h.config(nil, pskWOSecret))
+		if len(resp.Diagnostics) == 0 {
+			t.Fatal("create succeeded against a controller that rejects writes")
+		}
+		if got := h.responseKey(resp); got != "<no state>" && got != "<null>" {
+			t.Errorf("preshared_key in state after a failed create = %q, want none", got)
+		}
+	})
+
+	t.Run("update from preshared_key to preshared_key_wo", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		created := h.apply(nil, h.config("stateful-psk", nil))
+		failWrites(h)
 
 		resp := h.applyRaw(created, h.config(nil, pskWOSecret))
 		if len(resp.Diagnostics) == 0 {
 			t.Fatal("update succeeded against a controller that rejects writes")
 		}
-		failed := &pskWOState{private: resp.Private}
-		if h.marked(failed) {
-			t.Errorf("failed update left the marker, private state %q", resp.Private)
+		if got := h.responseKey(resp); got == pskWOSecret {
+			t.Errorf("failed update put the write-only value in state")
 		}
 		if got := h.controller.storedKey(); got != "stateful-psk" {
 			t.Errorf("controller key = %q, want the old key untouched", got)
 		}
 	})
 
-	t.Run("update from preshared_key_wo to no key keeps the marker", func(t *testing.T) {
+	t.Run("update from preshared_key_wo to no key", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config(nil, pskWOSecret))
-
-		h.controller.mu.Lock()
-		h.controller.failWrites = true
-		h.controller.mu.Unlock()
+		failWrites(h)
 
 		cfg := h.config(nil, nil)
 		cfg["name"] = h.str("renamed")
@@ -535,23 +584,14 @@ func TestWireguardPeerPresharedKeyWO_failedWriteKeepsMarker(t *testing.T) {
 		if len(resp.Diagnostics) == 0 {
 			t.Fatal("update succeeded against a controller that rejects writes")
 		}
-		if !h.marked(&pskWOState{private: resp.Private}) {
-			t.Errorf("failed update dropped the marker, private state %q", resp.Private)
+		if got := h.responseKey(resp); got != "<null>" {
+			t.Errorf("preshared_key in state after a failed update = %q, want null", got)
 		}
-	})
-
-	t.Run("create", func(t *testing.T) {
-		h := newPskWOHarness(t)
-		h.controller.mu.Lock()
-		h.controller.failWrites = true
-		h.controller.mu.Unlock()
-
-		resp := h.applyRaw(nil, h.config(nil, pskWOSecret))
-		if len(resp.Diagnostics) == 0 {
-			t.Fatal("create succeeded against a controller that rejects writes")
+		failed := &pskWOState{
+			attrs:    h.attrsOf(resp.NewState),
+			private:  resp.Private,
+			identity: created.identity,
 		}
-		if h.marked(&pskWOState{private: resp.Private}) {
-			t.Errorf("failed create left the marker, private state %q", resp.Private)
-		}
+		h.requireStateKey(h.refresh(failed), "refresh after the failed update", "<null>")
 	})
 }

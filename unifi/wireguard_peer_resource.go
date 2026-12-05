@@ -318,7 +318,6 @@ func (r *wireguardPeerResource) Create(
 	}
 
 	resp.Diagnostics.Append(r.peerToModel(ctx, createdPeer, &data, site)...)
-	resp.Diagnostics.Append(setPresharedKeyWOMarker(ctx, resp.Private, data.PresharedKeyWO)...)
 	identity := wireguardPeerIdentityModel{
 		ID:        data.ID,
 		NetworkID: data.NetworkID,
@@ -408,16 +407,6 @@ func (r *wireguardPeerResource) Read(
 
 	resp.Diagnostics.Append(r.peerToModel(ctx, peer, &data, site)...)
 
-	// preshared_key_wo is null in state, so peerToModel cannot tell that the
-	// key is managed write-only: the private-state marker written by Create and
-	// Update says so. Without it the controller's clear-text key would land in
-	// preshared_key on every refresh.
-	writeOnly, diags := presharedKeyWOMarked(ctx, req.Private)
-	resp.Diagnostics.Append(diags...)
-	if writeOnly {
-		data.PresharedKey = types.StringNull()
-	}
-
 	// A pre-existing identity is re-set unchanged; a fresh one is derived
 	// from the refreshed state.
 	if !haveIdentity {
@@ -476,7 +465,6 @@ func (r *wireguardPeerResource) Update(
 	}
 
 	resp.Diagnostics.Append(r.peerToModel(ctx, updatedPeer, &data, site)...)
-	resp.Diagnostics.Append(setPresharedKeyWOMarker(ctx, resp.Private, data.PresharedKeyWO)...)
 
 	// Identity is immutable once set: carry the incoming identity through
 	// unchanged, deriving a fresh one from state only when it was absent.
@@ -600,48 +588,6 @@ func (r *wireguardPeerResource) readPresharedKeyWO(
 	return keyWO
 }
 
-// presharedKeyWOMarkerKey is the private-state key recording that the peer's
-// pre-shared key is managed through preshared_key_wo. A write-only attribute is
-// null in state, so Read cannot see it; the marker survives refreshes and is
-// absent from imported resources and from state written before it existed.
-const presharedKeyWOMarkerKey = "preshared_key_wo"
-
-// privateStateReader and privateStateWriter exist because the framework's
-// privatestate.ProviderData type lives in an internal package and cannot be
-// named here.
-type privateStateReader interface {
-	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
-}
-
-type privateStateWriter interface {
-	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
-}
-
-// setPresharedKeyWOMarker records in private state whether the configuration
-// sets preshared_key_wo, and removes the marker when it does not. It runs only
-// once the controller accepted the write: the framework returns the private
-// state of a failed Update too, and a marker for a key the controller never
-// received would hide its drift.
-func setPresharedKeyWOMarker(
-	ctx context.Context,
-	private privateStateWriter,
-	keyWO types.String,
-) diag.Diagnostics {
-	if keyWO.IsNull() || keyWO.IsUnknown() {
-		return private.SetKey(ctx, presharedKeyWOMarkerKey, nil)
-	}
-	return private.SetKey(ctx, presharedKeyWOMarkerKey, []byte("true"))
-}
-
-// presharedKeyWOMarked reports whether private state carries the marker.
-func presharedKeyWOMarked(
-	ctx context.Context,
-	private privateStateReader,
-) (bool, diag.Diagnostics) {
-	value, diags := private.GetKey(ctx, presharedKeyWOMarkerKey)
-	return string(value) == "true", diags
-}
-
 // modelToPeer converts the Terraform model to the API struct.
 func (r *wireguardPeerResource) modelToPeer(
 	ctx context.Context,
@@ -697,12 +643,10 @@ func (r *wireguardPeerResource) peerToModel(
 	// already non-null in the model (prior state on Read, plan on Create and
 	// Update): a key set out of band stays out of state, and an imported peer
 	// or a list result has no preshared_key until the configuration sets one.
-	// With preshared_key_wo the secret must stay out of state. preshared_key_wo
-	// is only known here on Create and Update; Read applies the private-state
-	// marker.
+	// preshared_key_wo is write-only, so preshared_key is null whenever it is
+	// in use and the secret stays out of state.
 	managed := !model.PresharedKey.IsNull() && !model.PresharedKey.IsUnknown()
-	keyWOSet := !model.PresharedKeyWO.IsNull() && !model.PresharedKeyWO.IsUnknown()
-	if managed && !keyWOSet && peer.PresharedKey != nil && *peer.PresharedKey != "" {
+	if managed && peer.PresharedKey != nil && *peer.PresharedKey != "" {
 		model.PresharedKey = types.StringValue(*peer.PresharedKey)
 	} else {
 		model.PresharedKey = types.StringNull()
