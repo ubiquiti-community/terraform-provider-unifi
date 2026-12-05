@@ -295,10 +295,6 @@ func (r *wireguardPeerResource) Create(
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(setPresharedKeyWOMarker(ctx, resp.Private, data.PresharedKeyWO)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
 
 	peer, diags := r.modelToPeer(ctx, &data)
 	resp.Diagnostics.Append(diags...)
@@ -321,6 +317,7 @@ func (r *wireguardPeerResource) Create(
 	}
 
 	resp.Diagnostics.Append(r.peerToModel(ctx, createdPeer, &data, site)...)
+	resp.Diagnostics.Append(setPresharedKeyWOMarker(ctx, resp.Private, data.PresharedKeyWO)...)
 	identity := wireguardPeerIdentityModel{
 		ID:        data.ID,
 		NetworkID: data.NetworkID,
@@ -455,10 +452,6 @@ func (r *wireguardPeerResource) Update(
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(setPresharedKeyWOMarker(ctx, resp.Private, data.PresharedKeyWO)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
 
 	peer, diags := r.modelToPeer(ctx, &data)
 	resp.Diagnostics.Append(diags...)
@@ -482,6 +475,7 @@ func (r *wireguardPeerResource) Update(
 	}
 
 	resp.Diagnostics.Append(r.peerToModel(ctx, updatedPeer, &data, site)...)
+	resp.Diagnostics.Append(setPresharedKeyWOMarker(ctx, resp.Private, data.PresharedKeyWO)...)
 
 	// Identity is immutable once set: carry the incoming identity through
 	// unchanged, deriving a fresh one from state only when it was absent.
@@ -611,6 +605,9 @@ func (r *wireguardPeerResource) readPresharedKeyWO(
 // absent from imported resources and from state written before it existed.
 const presharedKeyWOMarkerKey = "preshared_key_wo"
 
+// privateStateReader and privateStateWriter exist because the framework's
+// privatestate.ProviderData type lives in an internal package and cannot be
+// named here.
 type privateStateReader interface {
 	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
 }
@@ -620,7 +617,10 @@ type privateStateWriter interface {
 }
 
 // setPresharedKeyWOMarker records in private state whether the configuration
-// sets preshared_key_wo, and removes the marker when it does not.
+// sets preshared_key_wo, and removes the marker when it does not. It runs only
+// once the controller accepted the write: the framework returns the private
+// state of a failed Update too, and a marker for a key the controller never
+// received would hide its drift.
 func setPresharedKeyWOMarker(
 	ctx context.Context,
 	private privateStateWriter,
