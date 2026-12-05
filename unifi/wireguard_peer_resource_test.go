@@ -249,8 +249,9 @@ func TestWireguardPeerPresharedKey(t *testing.T) {
 		}
 	})
 
-	t.Run("read adopts the controller key for the stateful attribute", func(t *testing.T) {
+	t.Run("read mirrors the controller key into a managed preshared_key", func(t *testing.T) {
 		model := base()
+		model.PresharedKey = types.StringValue("old-value")
 		psk := "from-controller"
 		api := &unifi.WireGuardPeer{
 			ID:           "p1",
@@ -266,8 +267,10 @@ func TestWireguardPeerPresharedKey(t *testing.T) {
 			t.Errorf("preshared_key = %v, want from-controller", model.PresharedKey)
 		}
 
-		// A peer without a key reads back null, not "".
+		// A managed peer whose key was removed on the controller reads back
+		// null, not "".
 		model2 := base()
+		model2.PresharedKey = types.StringValue("old-value")
 		if diags := r.peerToModel(ctx, &unifi.WireGuardPeer{
 			ID: "p2", Name: "n", InterfaceIP: "10.8.0.8", PublicKey: "pub2",
 		}, model2, "default"); diags.HasError() {
@@ -275,6 +278,45 @@ func TestWireguardPeerPresharedKey(t *testing.T) {
 		}
 		if !model2.PresharedKey.IsNull() {
 			t.Errorf("preshared_key = %v, want null", model2.PresharedKey)
+		}
+	})
+
+	t.Run("a zero-value model, as the list resource builds it, stays null", func(t *testing.T) {
+		var model wireguardPeerResourceModel
+		psk := "set-in-the-ui"
+		api := &unifi.WireGuardPeer{
+			ID:           "p1",
+			Name:         "laptop",
+			InterfaceIP:  "10.8.0.7",
+			PublicKey:    "pub",
+			PresharedKey: &psk,
+		}
+		if diags := r.peerToModel(ctx, api, &model, "default"); diags.HasError() {
+			t.Fatalf("peerToModel: %v", diags)
+		}
+		if !model.PresharedKey.IsNull() {
+			t.Errorf("preshared_key = %v, want null", model.PresharedKey)
+		}
+	})
+
+	t.Run("read leaves an unmanaged preshared_key null", func(t *testing.T) {
+		model := base()
+		psk := "set-in-the-ui"
+		api := &unifi.WireGuardPeer{
+			ID:           "p1",
+			Name:         "laptop",
+			InterfaceIP:  "10.8.0.7",
+			PublicKey:    "pub",
+			PresharedKey: &psk,
+		}
+		if diags := r.peerToModel(ctx, api, model, "default"); diags.HasError() {
+			t.Fatalf("peerToModel: %v", diags)
+		}
+		if !model.PresharedKey.IsNull() {
+			t.Errorf(
+				"preshared_key = %v, want null: a key set out of band is not managed",
+				model.PresharedKey,
+			)
 		}
 	})
 }
