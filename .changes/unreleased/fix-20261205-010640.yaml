@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_wireguard_peer`: `preshared_key_wo` no longer leaks the key into state on refresh.** Read mirrored the controller''s clear-text key into `preshared_key` whenever `preshared_key_wo` was null, which it always is in state, so the secret was persisted and every plan proposed `preshared_key` going to null. Create and Update now record in private state that the key is write-only, and Read keeps `preshared_key` null while that marker is present. Peers imported, or stored by an earlier version, carry no marker: the first apply with `preshared_key_wo` configured clears the key from state.'
+time: 2026-12-05T01:06:40.920743515+01:00
