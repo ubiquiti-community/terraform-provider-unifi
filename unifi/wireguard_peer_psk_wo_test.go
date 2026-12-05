@@ -19,8 +19,9 @@ const (
 )
 
 // pskWOController is a minimal controller serving the peers of one WireGuard
-// server. Like the real one it keeps a peer's pre-shared key when a write
-// omits it, and returns it in clear text.
+// server. It returns a peer's pre-shared key in clear text and keeps it when a
+// write omits it; that last rule is an assumption of the fixture, not measured
+// on a real controller.
 type pskWOController struct {
 	mu    sync.Mutex
 	peers map[string]map[string]any
@@ -404,8 +405,8 @@ func TestWireguardPeerPresharedKeyWO_refreshFromState(t *testing.T) {
 }
 
 // With neither preshared_key nor preshared_key_wo configured, a key set out of
-// band on the controller is preserved there and never reaches state: a state
-// holding it would make every plan propose removing it.
+// band on the controller never reaches state: a state holding it would make
+// every plan propose removing it, and the provider sends no key.
 func TestWireguardPeerPresharedKey_unmanagedKeyStaysOutOfState(t *testing.T) {
 	t.Run("create then refresh", func(t *testing.T) {
 		h := newPskWOHarness(t)
@@ -418,7 +419,7 @@ func TestWireguardPeerPresharedKey_unmanagedKeyStaysOutOfState(t *testing.T) {
 		h.requireStateKey(h.refresh(created), "refresh", "<null>")
 	})
 
-	t.Run("update keeps the key on the controller and out of state", func(t *testing.T) {
+	t.Run("update keeps the key out of state and off the wire", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config(nil, nil))
 		h.controller.mu.Lock()
@@ -429,8 +430,8 @@ func TestWireguardPeerPresharedKey_unmanagedKeyStaysOutOfState(t *testing.T) {
 		cfg["name"] = h.str("renamed")
 		updated := h.apply(created, cfg)
 		h.requireStateKey(updated, "update", "<null>")
-		if got := h.controller.storedKey(); got != "set-in-the-ui" {
-			t.Errorf("controller key = %q, want the key set in the UI preserved", got)
+		if got := h.controller.lastSentKey(); got != "" {
+			t.Errorf("key sent on update = %q, want it left off the wire", got)
 		}
 	})
 
@@ -451,8 +452,8 @@ func TestWireguardPeerPresharedKey_unmanagedKeyStaysOutOfState(t *testing.T) {
 
 		applied := h.apply(polluted, h.config(nil, nil))
 		h.requireStateKey(applied, "apply", "<null>")
-		if got := h.controller.storedKey(); got != "set-in-the-ui" {
-			t.Errorf("controller key = %q, want the key set in the UI preserved", got)
+		if got := h.controller.lastSentKey(); got != "" {
+			t.Errorf("key sent on update = %q, want it left off the wire", got)
 		}
 		h.requireStateKey(h.refresh(applied), "refresh after apply", "<null>")
 	})
