@@ -281,6 +281,24 @@ func TestWireguardPeerPresharedKey(t *testing.T) {
 		}
 	})
 
+	t.Run("a zero-value model, as the list resource builds it, stays null", func(t *testing.T) {
+		var model wireguardPeerResourceModel
+		psk := "set-in-the-ui"
+		api := &unifi.WireGuardPeer{
+			ID:           "p1",
+			Name:         "laptop",
+			InterfaceIP:  "10.8.0.7",
+			PublicKey:    "pub",
+			PresharedKey: &psk,
+		}
+		if diags := r.peerToModel(ctx, api, &model, "default"); diags.HasError() {
+			t.Fatalf("peerToModel: %v", diags)
+		}
+		if !model.PresharedKey.IsNull() {
+			t.Errorf("preshared_key = %v, want null", model.PresharedKey)
+		}
+	})
+
 	t.Run("read leaves an unmanaged preshared_key null", func(t *testing.T) {
 		model := base()
 		psk := "set-in-the-ui"

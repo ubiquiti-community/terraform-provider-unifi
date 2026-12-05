@@ -120,7 +120,7 @@ func (c *pskWOController) lastSentKey() string {
 }
 
 // pskWOHarness drives the real provider server against a fake controller, so
-// that the framework itself carries the private state between the calls.
+// that the framework itself builds the requests the resource sees.
 type pskWOHarness struct {
 	t          *testing.T
 	srv        tfprotov6.ProviderServer
@@ -207,11 +207,10 @@ func (h *pskWOHarness) plan(config map[string]tftypes.Value, id any) map[string]
 	return planned
 }
 
-// pskWOState is a resource as Terraform stores it: the state and the private
-// state, as returned by an apply, an import or an earlier refresh.
+// pskWOState is a resource as Terraform stores it: the state and the identity,
+// as returned by an apply, an import or an earlier refresh.
 type pskWOState struct {
 	attrs    map[string]tftypes.Value
-	private  []byte
 	identity *tfprotov6.ResourceIdentityData
 }
 
@@ -224,7 +223,6 @@ func (h *pskWOHarness) apply(
 	failOnErrorDiagnostics(h.t, "apply", resp.Diagnostics)
 	return &pskWOState{
 		attrs:    h.attrsOf(resp.NewState),
-		private:  resp.Private,
 		identity: resp.NewIdentity,
 	}
 }
@@ -250,7 +248,6 @@ func (h *pskWOHarness) applyRaw(
 	} else {
 		req.PriorState = h.dynamic(prior.attrs)
 		req.PlannedState = h.dynamic(h.plan(config, "peer-1"))
-		req.PlannedPrivate = prior.private
 		req.PlannedIdentity = &tfprotov6.ResourceIdentityData{
 			IdentityData: prior.identity.IdentityData,
 		}
@@ -267,7 +264,6 @@ func (h *pskWOHarness) refresh(prior *pskWOState) *pskWOState {
 	resp, err := h.srv.ReadResource(h.t.Context(), &tfprotov6.ReadResourceRequest{
 		TypeName:        pskWOTypeName,
 		CurrentState:    h.dynamic(prior.attrs),
-		Private:         prior.private,
 		CurrentIdentity: prior.identity,
 	})
 	if err != nil {
@@ -276,7 +272,6 @@ func (h *pskWOHarness) refresh(prior *pskWOState) *pskWOState {
 	failOnErrorDiagnostics(h.t, "read", resp.Diagnostics)
 	return &pskWOState{
 		attrs:    h.attrsOf(resp.NewState),
-		private:  resp.Private,
 		identity: resp.NewIdentity,
 	}
 }
@@ -307,8 +302,7 @@ func (h *pskWOHarness) stateKey(s *pskWOState) string {
 	return *key
 }
 
-// importedState is what an import leaves: the identifying attributes only, no
-// private state.
+// importedState is what an import leaves: the identifying attributes only.
 func (h *pskWOHarness) importedState(created *pskWOState) *pskWOState {
 	return &pskWOState{
 		attrs: map[string]tftypes.Value{
@@ -406,18 +400,6 @@ func TestWireguardPeerPresharedKeyWO_refreshFromState(t *testing.T) {
 		applied := h.apply(imported, h.config(nil, pskWOSecret))
 		h.requireStateKey(applied, "apply", "<null>")
 		h.requireStateKey(h.refresh(applied), "refresh", "<null>")
-	})
-
-	t.Run("state without private state stays null", func(t *testing.T) {
-		h := newPskWOHarness(t)
-		created := h.apply(nil, h.config(nil, pskWOSecret))
-		bare := &pskWOState{attrs: created.attrs, identity: created.identity}
-		refreshed := h.refresh(bare)
-		h.requireStateKey(refreshed, "refresh", "<null>")
-
-		applied := h.apply(refreshed, h.config(nil, pskWOSecret))
-		h.requireStateKey(applied, "apply", "<null>")
-		h.requireStateKey(h.refresh(applied), "refresh after apply", "<null>")
 	})
 }
 
@@ -589,7 +571,6 @@ func TestWireguardPeerPresharedKeyWO_failedWrite(t *testing.T) {
 		}
 		failed := &pskWOState{
 			attrs:    h.attrsOf(resp.NewState),
-			private:  resp.Private,
 			identity: created.identity,
 		}
 		h.requireStateKey(h.refresh(failed), "refresh after the failed update", "<null>")
