@@ -199,9 +199,8 @@ func (r *wireguardPeerResource) Schema(
 					"encryption on top of the key pair. The controller stores and " +
 					"returns it in clear text, so it is kept in state - use " +
 					"`preshared_key_wo` to avoid persisting the secret. Left unset, " +
-					"the attribute is not written, a key configured out of band is " +
-					"preserved and it is never read back into state, so an imported " +
-					"peer needs it set to be managed.",
+					"the attribute is not sent and is never read back into state, so " +
+					"an imported peer needs it set to be managed.",
 				Optional:  true,
 				Sensitive: true,
 				Validators: []validator.String{
