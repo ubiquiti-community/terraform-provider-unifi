@@ -250,7 +250,9 @@ func (h *pskWOHarness) applyRaw(
 		req.PriorState = h.dynamic(prior.attrs)
 		req.PlannedState = h.dynamic(h.plan(config, "peer-1"))
 		req.PlannedPrivate = prior.private
-		req.PlannedIdentity = &tfprotov6.ResourceIdentityData{IdentityData: prior.identity.IdentityData}
+		req.PlannedIdentity = &tfprotov6.ResourceIdentityData{
+			IdentityData: prior.identity.IdentityData,
+		}
 	}
 	resp, err := h.srv.ApplyResourceChange(h.t.Context(), req)
 	if err != nil {
