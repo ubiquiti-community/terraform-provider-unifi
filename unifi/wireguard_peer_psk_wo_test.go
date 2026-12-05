@@ -370,9 +370,9 @@ func TestWireguardPeerPresharedKeyWO_refresh(t *testing.T) {
 	}
 }
 
-// Without the marker, Read keeps mirroring the controller's key, which is what
-// the stateful attribute needs, and what an imported peer and a state written
-// before the marker existed get.
+// Without the marker, Read mirrors the controller's key only into a
+// preshared_key the prior state already holds. An imported peer and a state
+// written before the marker existed hold none, so the key stays out of state.
 func TestWireguardPeerPresharedKeyWO_refreshWithoutMarker(t *testing.T) {
 	t.Run("preshared_key is mirrored", func(t *testing.T) {
 		h := newPskWOHarness(t)
@@ -387,31 +387,70 @@ func TestWireguardPeerPresharedKeyWO_refreshWithoutMarker(t *testing.T) {
 		h.requireStateKey(h.refresh(created), "refresh", "rotated-in-ui")
 	})
 
-	t.Run("imported peer is mirrored", func(t *testing.T) {
+	t.Run("imported peer is not mirrored", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		wo := h.apply(nil, h.config(nil, pskWOSecret))
 		imported := h.refresh(h.importedState(wo))
-		h.requireStateKey(imported, "import refresh", pskWOSecret)
+		h.requireStateKey(imported, "import refresh", "<null>")
 		if h.marked(imported) {
 			t.Errorf("import refresh set a marker, private state %q", imported.private)
 		}
 	})
 
-	t.Run("state written before the marker is mirrored until the next apply", func(t *testing.T) {
+	t.Run("state written before the marker stays null", func(t *testing.T) {
 		h := newPskWOHarness(t)
 		created := h.apply(nil, h.config(nil, pskWOSecret))
 		legacy := &pskWOState{attrs: created.attrs, identity: created.identity}
 		refreshed := h.refresh(legacy)
-		h.requireStateKey(refreshed, "refresh", pskWOSecret)
+		h.requireStateKey(refreshed, "refresh", "<null>")
 
-		// The plan shows preshared_key going to null, and the apply that
-		// follows writes the marker and clears the secret from state.
 		applied := h.apply(refreshed, h.config(nil, pskWOSecret))
 		h.requireStateKey(applied, "apply", "<null>")
 		if !h.marked(applied) {
 			t.Fatalf("apply left no marker, private state %q", applied.private)
 		}
 		h.requireStateKey(h.refresh(applied), "refresh after apply", "<null>")
+	})
+}
+
+// With neither preshared_key nor preshared_key_wo configured, a key set out of
+// band on the controller is preserved there and never reaches state: a state
+// holding it would make every plan propose removing it.
+func TestWireguardPeerPresharedKey_unmanagedKeyStaysOutOfState(t *testing.T) {
+	t.Run("create then refresh", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		created := h.apply(nil, h.config(nil, nil))
+		h.requireStateKey(created, "create", "<null>")
+
+		h.controller.mu.Lock()
+		h.controller.peers["peer-1"]["preshared_key"] = "set-in-the-ui"
+		h.controller.mu.Unlock()
+		h.requireStateKey(h.refresh(created), "refresh", "<null>")
+	})
+
+	t.Run("update keeps the key on the controller and out of state", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		created := h.apply(nil, h.config(nil, nil))
+		h.controller.mu.Lock()
+		h.controller.peers["peer-1"]["preshared_key"] = "set-in-the-ui"
+		h.controller.mu.Unlock()
+
+		cfg := h.config(nil, nil)
+		cfg["name"] = h.str("renamed")
+		updated := h.apply(created, cfg)
+		h.requireStateKey(updated, "update", "<null>")
+		if got := h.controller.storedKey(); got != "set-in-the-ui" {
+			t.Errorf("controller key = %q, want the key set in the UI preserved", got)
+		}
+	})
+
+	t.Run("a managed key removed on the controller reads back null", func(t *testing.T) {
+		h := newPskWOHarness(t)
+		created := h.apply(nil, h.config("stateful-psk", nil))
+		h.controller.mu.Lock()
+		delete(h.controller.peers["peer-1"], "preshared_key")
+		h.controller.mu.Unlock()
+		h.requireStateKey(h.refresh(created), "refresh", "<null>")
 	})
 }
 
@@ -447,9 +486,6 @@ func TestWireguardPeerPresharedKeyWO_update(t *testing.T) {
 		cfg := h.config(nil, nil)
 		cfg["name"] = h.str("renamed")
 		updated := h.apply(created, cfg)
-		// Update still mirrors a key set out of band into preshared_key when
-		// neither attribute is configured. That predates the marker and is not
-		// asserted here.
 		if h.marked(updated) {
 			t.Errorf("update left the marker, private state %q", updated.private)
 		}

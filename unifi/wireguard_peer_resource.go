@@ -199,8 +199,9 @@ func (r *wireguardPeerResource) Schema(
 					"encryption on top of the key pair. The controller stores and " +
 					"returns it in clear text, so it is kept in state - use " +
 					"`preshared_key_wo` to avoid persisting the secret. Left unset, " +
-					"the attribute is not written and a key configured out of band is " +
-					"preserved.",
+					"the attribute is not written, a key configured out of band is " +
+					"preserved and it is never read back into state, so an imported " +
+					"peer needs it set to be managed.",
 				Optional:  true,
 				Sensitive: true,
 				Validators: []validator.String{
@@ -692,16 +693,19 @@ func (r *wireguardPeerResource) peerToModel(
 	model.PublicKey = types.StringValue(peer.PublicKey)
 
 	// The controller returns the key in clear text and omits the field when the
-	// peer has none. Only mirror it into state when the state-bearing attribute
-	// is the one in use: with preshared_key_wo the secret must stay out of
-	// state, so the attribute is left as configured. preshared_key_wo is only
-	// known here on Create and Update; Read applies the private-state marker.
-	if model.PresharedKeyWO.IsNull() || model.PresharedKeyWO.IsUnknown() {
-		if peer.PresharedKey != nil && *peer.PresharedKey != "" {
-			model.PresharedKey = types.StringValue(*peer.PresharedKey)
-		} else {
-			model.PresharedKey = types.StringNull()
-		}
+	// peer has none. Mirror it only when preshared_key is managed, that is
+	// already non-null in the model (prior state on Read, plan on Create and
+	// Update): a key set out of band stays out of state, and an imported peer
+	// or a list result has no preshared_key until the configuration sets one.
+	// With preshared_key_wo the secret must stay out of state. preshared_key_wo
+	// is only known here on Create and Update; Read applies the private-state
+	// marker.
+	managed := !model.PresharedKey.IsNull() && !model.PresharedKey.IsUnknown()
+	keyWOSet := !model.PresharedKeyWO.IsNull() && !model.PresharedKeyWO.IsUnknown()
+	if managed && !keyWOSet && peer.PresharedKey != nil && *peer.PresharedKey != "" {
+		model.PresharedKey = types.StringValue(*peer.PresharedKey)
+	} else {
+		model.PresharedKey = types.StringNull()
 	}
 
 	allowedIPs, diags := types.ListValueFrom(ctx, types.StringType, peer.AllowedIPs)
