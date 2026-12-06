@@ -328,6 +328,7 @@ type settingResourceModel struct {
 	NetworkOpt         types.Object   `tfsdk:"network_optimization"`
 	Teleport           types.Object   `tfsdk:"teleport"`
 	MagicSiteToSiteVpn types.Object   `tfsdk:"magic_site_to_site_vpn"`
+	Netflow            types.Object   `tfsdk:"netflow"`
 	Ntp                types.Object   `tfsdk:"ntp"`
 	Syslog             types.Object   `tfsdk:"syslog"`
 	Doh                types.Object   `tfsdk:"doh"`
@@ -964,6 +965,7 @@ func (r *settingResource) Schema(
 					},
 				},
 			},
+			"netflow": netflowSchemaAttribute(),
 			"magic_site_to_site_vpn": schema.SingleNestedAttribute{
 				MarkdownDescription: "Site Magic, the site-to-site VPN between gateways of the " +
 					"same UI account. This is the gateway's switch only: the tunnels " +
@@ -2891,6 +2893,13 @@ func (r *settingResource) Create(
 		}
 	}
 
+	if isKnown(data.Netflow) {
+		r.persistNetflow(ctx, site, data.Netflow, "Creating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !data.Ntp.IsNull() && !data.Ntp.IsUnknown() {
 		var m settingNtpModel
 		resp.Diagnostics.Append(data.Ntp.As(ctx, &m, basetypes.ObjectAsOptions{})...)
@@ -3362,6 +3371,14 @@ func (r *settingResource) Update(
 		}
 	}
 
+	if !config.Netflow.IsNull() && isKnown(plan.Netflow) &&
+		settingSectionChanged(plan.Netflow, state.Netflow) {
+		r.persistNetflow(ctx, site, plan.Netflow, "Updating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !config.Ntp.IsNull() && !plan.Ntp.IsNull() && !plan.Ntp.IsUnknown() &&
 		settingSectionChanged(plan.Ntp, state.Ntp) {
 		var m settingNtpModel
@@ -3739,6 +3756,7 @@ func (r *settingResource) readImportedSettings(
 		{&data.NetworkOpt, (*settings.NetworkOptimization)(nil), networkOptimizationAttrTypes},
 		{&data.Teleport, (*settings.Teleport)(nil), teleportAttrTypes},
 		{&data.MagicSiteToSiteVpn, (*settings.MagicSiteToSiteVpn)(nil), magicSiteToSiteVpnAttrTypes},
+		{&data.Netflow, (*settings.Netflow)(nil), netflowAttrTypes},
 		{&data.Ntp, (*settings.Ntp)(nil), ntpAttrTypes},
 		{&data.Syslog, (*settings.Rsyslogd)(nil), syslogAttrTypes},
 		{&data.Doh, (*settings.Doh)(nil), dohAttrTypes},
@@ -4061,6 +4079,11 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.MagicSiteToSiteVpn = types.ObjectNull(magicSiteToSiteVpnAttrTypes)
+	}
+
+	r.readNetflow(ctx, site, data, diags)
+	if diags.HasError() {
+		return
 	}
 
 	// NTP settings

@@ -423,6 +423,9 @@ var allSettingDocuments = map[string]string{
 	"teleport":             `{"key":"teleport","enabled":true}`,
 	"magic_site_to_site_vpn": `{"key":"magic_site_to_site_vpn","enabled":true,
 		"public_key":"site-magic-public","x_private_key":"site-magic-private"}`,
+	"netflow": `{"key":"netflow","enabled":false,"sampling_rate":512,
+		"auto_engine_id_enabled":true,"port":2055,"refresh_rate":20,"version":10,
+		"sampling_mode":"hash","export_frequency":5}`,
 	"doh": `{"key":"doh","state":"off","server_names":["cloudflare"],
 		"custom_servers":[]}`,
 	"ips": `{"key":"ips","ips_mode":"disabled","honeypot_enabled":false,
@@ -505,6 +508,7 @@ func TestSettingImportByIdentityReadsEverySection(t *testing.T) {
 		"dpi":                    imported.Dpi,
 		"lcm":                    imported.Lcm,
 		"network_optimization":   imported.NetworkOpt,
+		"netflow":                imported.Netflow,
 		"teleport":               imported.Teleport,
 		"magic_site_to_site_vpn": imported.MagicSiteToSiteVpn,
 		"ntp":                    imported.Ntp,
@@ -763,6 +767,7 @@ func TestSettingUpdateWritesEveryConfiguredSection(t *testing.T) {
 		}
 		for _, key := range []string{
 			"auto_speedtest", "country", "dpi", "lcm", "network_optimization", "ntp",
+			"netflow",
 			"rsyslogd", "doh", "ips", "mgmt", "radius", "usg", "igmp_snooping",
 			"connectivity", "global_switch", "usg_geo", "ips_suppression",
 			"teleport", "magic_site_to_site_vpn",
