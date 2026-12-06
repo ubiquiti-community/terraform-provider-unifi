@@ -109,6 +109,7 @@ func settingImportIgnore(extra ...string) []string {
 		"magic_site_to_site_vpn.",
 		"network_optimization.",
 		"ntp.",
+		"ssl_inspection.",
 		"syslog.",
 		"teleport.",
 		"usg.",

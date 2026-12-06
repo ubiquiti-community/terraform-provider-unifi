@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_setting`: new `ssl_inspection` block.** `ssl_inspection.state` manages the SSL inspection mode, shown as Deep Inspection in Settings > CyberSecure (`off`, `simple` or `advanced`). Only the mode is written, on top of the stored `ssl_inspection` setting, so inspection profiles and certificate distribution keep their controller values. Read from the controller and populated on import (#808 by @rossmckelvie)'
+time: 2026-12-06T10:23:25.326885-06:00
