@@ -20,10 +20,16 @@ import (
 // stored one, or when it is absent and the new value is not a zero value. An
 // absent key and a zero value are treated as equivalent. Unchanged secrets
 // (x_ssh_*, x_mgmt_key, ...) are not re-sent either.
+//
+// emptyLists names list keys the caller sets to an empty list. go-unifi tags
+// list fields omitempty, so the struct drops an empty list and could never
+// clear a stored one: each named key is sent as [] unless the stored list is
+// already empty.
 func (r *settingResource) writeSetting(
 	ctx context.Context,
 	site string,
 	setting settings.Setting,
+	emptyLists ...string,
 ) error {
 	key, err := settings.GetSettingKey(setting)
 	if err != nil {
@@ -37,6 +43,11 @@ func (r *settingResource) writeSetting(
 	data, err := settingChanges(stored, setting)
 	if err != nil {
 		return err
+	}
+	for _, k := range emptyLists {
+		if !isZeroJSON(stored[k]) {
+			data[k] = []any{}
+		}
 	}
 	if len(data) == 0 {
 		return nil
