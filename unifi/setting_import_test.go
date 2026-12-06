@@ -417,6 +417,7 @@ func TestSettingImportReadsEverySection(t *testing.T) {
 var allSettingDocuments = map[string]string{
 	"auto_speedtest": `{"key":"auto_speedtest","enabled":true,"cron_expr":"0 8 * * *"}`,
 	"country":        `{"key":"country","code":840}`,
+	"global_nat":     `{"key":"global_nat","mode":"auto","excluded_network_ids":[]}`,
 	"lcm": `{"key":"lcm","enabled":true,"brightness":80,"idle_timeout":300,"sync":true,
 		"touch_event":true}`,
 	"network_optimization": `{"key":"network_optimization","enabled":true}`,
@@ -503,6 +504,7 @@ func TestSettingImportByIdentityReadsEverySection(t *testing.T) {
 		"auto_speedtest":         imported.AutoSpeedtest,
 		"country":                imported.Country,
 		"dpi":                    imported.Dpi,
+		"global_nat":             imported.GlobalNat,
 		"lcm":                    imported.Lcm,
 		"network_optimization":   imported.NetworkOpt,
 		"teleport":               imported.Teleport,
@@ -766,6 +768,7 @@ func TestSettingUpdateWritesEveryConfiguredSection(t *testing.T) {
 			"rsyslogd", "doh", "ips", "mgmt", "radius", "usg", "igmp_snooping",
 			"connectivity", "global_switch", "usg_geo", "ips_suppression",
 			"teleport", "magic_site_to_site_vpn",
+			"global_nat",
 		} {
 			if !written[key] {
 				t.Errorf("update did not write the configured %s section (wrote %v)", key, fc.puts)
