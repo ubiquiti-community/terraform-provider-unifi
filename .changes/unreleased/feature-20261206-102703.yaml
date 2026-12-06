@@ -1,3 +1,3 @@
 kind: feature
-body: '**`unifi_setting`: new `global_nat` block.** Manages the Global NAT Settings, which networks get the gateway''s automatic source NAT (masquerade) for their internet traffic: `mode` (`auto`, `custom` or `off`) and, for `custom`, the `excluded_network_ids`. Only the configured fields are written, on top of the stored `global_nat` setting; `excluded_network_ids = []` clears the list. Read from the controller and populated on import.'
+body: '**`unifi_setting`: new `global_nat` block.** Manages the Global NAT Settings, which networks get the gateway''s automatic source NAT (masquerade) for their internet traffic: `mode` (`auto`, `custom` or `off`) and, for `custom`, the `excluded_network_ids`. Only the configured fields are written, on top of the stored `global_nat` setting; `excluded_network_ids = []` clears the list. Read from the controller and populated on import (#809 by @rossmckelvie)'
 time: 2026-12-06T10:27:03.393027-06:00
