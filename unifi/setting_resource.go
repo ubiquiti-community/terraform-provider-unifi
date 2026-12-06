@@ -330,6 +330,7 @@ type settingResourceModel struct {
 	MagicSiteToSiteVpn types.Object   `tfsdk:"magic_site_to_site_vpn"`
 	Ntp                types.Object   `tfsdk:"ntp"`
 	Syslog             types.Object   `tfsdk:"syslog"`
+	TrafficFlow        types.Object   `tfsdk:"traffic_flow"`
 	Doh                types.Object   `tfsdk:"doh"`
 	Ips                types.Object   `tfsdk:"ips"`
 	Mgmt               types.Object   `tfsdk:"mgmt"`
@@ -1032,6 +1033,7 @@ func (r *settingResource) Schema(
 					},
 				},
 			},
+			"traffic_flow": trafficFlowSchemaAttribute(),
 			"syslog": schema.SingleNestedAttribute{
 				MarkdownDescription: "Remote syslog (rsyslogd) settings.",
 				Optional:            true,
@@ -2920,6 +2922,13 @@ func (r *settingResource) Create(
 		}
 	}
 
+	if isKnown(data.TrafficFlow) {
+		r.persistTrafficFlow(ctx, site, data.TrafficFlow, "Creating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !data.Doh.IsNull() && !data.Doh.IsUnknown() {
 		var doh settingDohModel
 		resp.Diagnostics.Append(data.Doh.As(ctx, &doh, basetypes.ObjectAsOptions{})...)
@@ -3393,6 +3402,14 @@ func (r *settingResource) Update(
 		}
 	}
 
+	if !config.TrafficFlow.IsNull() && isKnown(plan.TrafficFlow) &&
+		settingSectionChanged(plan.TrafficFlow, state.TrafficFlow) {
+		r.persistTrafficFlow(ctx, site, plan.TrafficFlow, "Updating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !config.Doh.IsNull() && !plan.Doh.IsNull() && !plan.Doh.IsUnknown() &&
 		settingSectionChanged(plan.Doh, state.Doh) {
 		var doh settingDohModel
@@ -3741,6 +3758,7 @@ func (r *settingResource) readImportedSettings(
 		{&data.MagicSiteToSiteVpn, (*settings.MagicSiteToSiteVpn)(nil), magicSiteToSiteVpnAttrTypes},
 		{&data.Ntp, (*settings.Ntp)(nil), ntpAttrTypes},
 		{&data.Syslog, (*settings.Rsyslogd)(nil), syslogAttrTypes},
+		{&data.TrafficFlow, (*settings.TrafficFlow)(nil), trafficFlowAttrTypes},
 		{&data.Doh, (*settings.Doh)(nil), dohAttrTypes},
 		{&data.Ips, (*settings.Ips)(nil), ipsAttrTypes},
 		{&data.Mgmt, (*settings.Mgmt)(nil), mgmtAttrTypes},
@@ -4111,6 +4129,11 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.Syslog = types.ObjectNull(syslogAttrTypes)
+	}
+
+	r.readTrafficFlow(ctx, site, data, diags)
+	if diags.HasError() {
+		return
 	}
 
 	// DoH settings

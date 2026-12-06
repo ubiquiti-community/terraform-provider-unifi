@@ -111,6 +111,7 @@ func settingImportIgnore(extra ...string) []string {
 		"ntp.",
 		"syslog.",
 		"teleport.",
+		"traffic_flow.",
 		"usg.",
 	}, extra...)
 }
