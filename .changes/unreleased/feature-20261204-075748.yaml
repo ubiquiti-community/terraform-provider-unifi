@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_setting`: new `auto_backup` and `data_retention` blocks.** `auto_backup` manages scheduled backups (`enabled`, `cron_expr`, `timezone`, `max_files`, `history_days`, `post_actions`) and `data_retention` how long statistics are kept (`setting_preference`, per-scale retention hours, `per_client_stats_enabled`), both stored by the controller in the console-wide `super_mgmt` setting. Only changed keys are written, on top of the stored document, and only when a block is configured, so the other `super_mgmt` fields are left unchanged. Read from the controller and populated on import (#799 by @jkossis)'
+time: 2026-12-04T07:57:48.050945-05:00
