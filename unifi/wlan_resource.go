@@ -844,7 +844,8 @@ func (r *wlanFrameworkResource) Schema(
 			"minimum_data_rate_2g_kbps": schema.Int64Attribute{
 				MarkdownDescription: "Minimum data rate for 2G clients in Kbps. " +
 					"When unset, the controller assigns a value (e.g. `1000` in `auto` mode), " +
-					"so this is computed rather than defaulted to `0`.",
+					"so this is computed rather than defaulted to `0`. " +
+					"`0` turns the band's minimum rate off, and a band that is off on the controller reads as `0`.",
 				Optional: true,
 				Computed: true,
 				PlanModifiers: []planmodifier.Int64{
@@ -871,7 +872,8 @@ func (r *wlanFrameworkResource) Schema(
 			"minimum_data_rate_5g_kbps": schema.Int64Attribute{
 				MarkdownDescription: "Minimum data rate for 5G clients in Kbps. " +
 					"When unset, the controller assigns a value (e.g. `6000` in `auto` mode), " +
-					"so this is computed rather than defaulted to `0`.",
+					"so this is computed rather than defaulted to `0`. " +
+					"`0` turns the band's minimum rate off, and a band that is off on the controller reads as `0`.",
 				Optional: true,
 				Computed: true,
 				PlanModifiers: []planmodifier.Int64{
@@ -2455,15 +2457,15 @@ func (r *wlanFrameworkResource) wlanToModel(
 		model.MinrateSettingPreference = types.StringValue("auto")
 	}
 
-	// The API omits these fields from GET responses when unset; map the missing
-	// value to 0 (the schema default) instead of null to avoid perpetual
-	// null->0 plan drift after import.
-	if wlan.MinrateNgDataRateKbps != nil {
+	// A disabled band reads as 0, the value planToWLAN writes to disable it:
+	// the controller keeps a rate for a disabled band. The API also omits the
+	// rates when unset; 0 instead of null avoids null->0 drift after import.
+	if wlan.MinrateNgEnabled && wlan.MinrateNgDataRateKbps != nil {
 		model.MinimumDataRate2GKbps = types.Int64Value(*wlan.MinrateNgDataRateKbps)
 	} else {
 		model.MinimumDataRate2GKbps = types.Int64Value(0)
 	}
-	if wlan.MinrateNaDataRateKbps != nil {
+	if wlan.MinrateNaEnabled && wlan.MinrateNaDataRateKbps != nil {
 		model.MinimumDataRate5GKbps = types.Int64Value(*wlan.MinrateNaDataRateKbps)
 	} else {
 		model.MinimumDataRate5GKbps = types.Int64Value(0)
