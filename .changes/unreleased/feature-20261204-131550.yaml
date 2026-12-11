@@ -1,3 +1,3 @@
 kind: feature
-body: '**`unifi_device`: new read-only `ethernet_overrides`.** Shows a gateway''s port roles (which interface is LAN, WAN or MGMT) in state and after an import. The provider never writes them: reassigning port roles can cut the WAN or LAN and lock you out, so change them in the UniFi UI. Null on switches and access points'
+body: '**`unifi_device`: new read-only `ethernet_overrides`.** Shows a gateway''s port roles (which interface is LAN, WAN or MGMT) in state and after an import. The provider never writes them: reassigning port roles can cut the WAN or LAN and lock you out, so change them in the UniFi UI. Null on switches and access points (#802 by @jkossis)'
 time: 2026-12-04T13:15:50.073568Z
