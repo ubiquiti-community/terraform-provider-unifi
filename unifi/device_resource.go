@@ -132,6 +132,9 @@ type deviceResourceModel struct {
 	OutletOverrides types.List `tfsdk:"outlet_overrides"`
 	OutletEnabled   types.Bool `tfsdk:"outlet_enabled"`
 
+	// Gateway port roles (read-only)
+	EthernetOverrides types.List `tfsdk:"ethernet_overrides"`
+
 	// Management
 	MgmtNetworkID types.String `tfsdk:"mgmt_network_id"`
 
@@ -1033,6 +1036,37 @@ func (r *deviceResource) Schema(
 						"cycle_enabled": schema.BoolAttribute{
 							Description: "Enable power cycle.",
 							Optional:    true,
+							Computed:    true,
+						},
+					},
+				},
+			},
+
+			// Read-only: rewriting a gateway's port roles can cut its WAN or LAN
+			// and lock the operator out, so the provider never sends it.
+			"ethernet_overrides": schema.ListNestedAttribute{
+				Description: "Port role assignments of a gateway, as reported by the controller: " +
+					"which physical interface is a LAN, WAN or management port. Read-only: " +
+					"the provider never changes them. Reassigning a gateway's port roles can " +
+					"cut its WAN or LAN connection and lock you out of the network, so change " +
+					"them in the UniFi UI with local access to the gateway. Null on devices " +
+					"that report none (switches and access points).",
+				Computed: true,
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
+				},
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"ifname": schema.StringAttribute{
+							Description: "Interface name, e.g. `eth0`.",
+							Computed:    true,
+						},
+						"networkgroup": schema.StringAttribute{
+							Description: "Role of the port: `LAN`, `LAN2`-`LAN8`, `WAN`, `WAN2`-`WAN9` or `MGMT`.",
+							Computed:    true,
+						},
+						"disabled": schema.BoolAttribute{
+							Description: "Whether the port is disabled.",
 							Computed:    true,
 						},
 					},
@@ -2585,6 +2619,12 @@ func (r *deviceResource) setResourceData(
 	if !diags.HasError() {
 		model.OutletOverrides = outletOverrides
 	}
+
+	ethernetOverrides, convDiags := ethernetOverridesToFramework(ctx, device.EthernetOverrides)
+	diags.Append(convDiags...)
+	if !diags.HasError() {
+		model.EthernetOverrides = ethernetOverrides
+	}
 }
 
 func (r *deviceResource) modelToAPIDevice(
@@ -4008,6 +4048,33 @@ func (r *deviceResource) radioTableToFramework(
 	listVal, listDiags := types.ListValue(attrType, elements)
 	diags.Append(listDiags...)
 	return listVal, diags
+}
+
+// ethernetOverrideModel is one gateway port role (ethernet_overrides entry).
+type ethernetOverrideModel struct {
+	Ifname       string `tfsdk:"ifname"`
+	NetworkGroup string `tfsdk:"networkgroup"`
+	Disabled     bool   `tfsdk:"disabled"`
+}
+
+// ethernetOverridesToFramework converts a gateway's port roles; none is null.
+func ethernetOverridesToFramework(
+	ctx context.Context,
+	overrides []unifi.DeviceEthernetOverrides,
+) (types.List, diag.Diagnostics) {
+	elemType := types.ObjectType{AttrTypes: map[string]attr.Type{
+		"ifname":       types.StringType,
+		"networkgroup": types.StringType,
+		"disabled":     types.BoolType,
+	}}
+	if len(overrides) == 0 {
+		return types.ListNull(elemType), nil
+	}
+	models := make([]ethernetOverrideModel, len(overrides))
+	for i, o := range overrides {
+		models[i] = ethernetOverrideModel{o.Ifname, o.NetworkGroup, o.Disabled}
+	}
+	return types.ListValueFrom(ctx, elemType, models)
 }
 
 // outletOverridesToFramework converts API OutletOverrides to Framework types.
