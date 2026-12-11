@@ -439,6 +439,9 @@ var allSettingDocuments = map[string]string{
 	"igmp_snooping": fakeSettingDocuments["igmp_snooping"],
 	"global_switch": fakeSettingDocuments["global_switch"],
 	"usg":           fakeSettingDocuments["usg"],
+	"guest_access": `{"key":"guest_access","portal_enabled":true,"auth":"none",
+		"expire":480,"expire_number":8,"expire_unit":60,"redirect_enabled":false,
+		"redirect_https":true,"x_password":"guest-secret"}`,
 }
 
 // importSettings runs ImportState for the site "default" against r, by
@@ -503,6 +506,7 @@ func TestSettingImportByIdentityReadsEverySection(t *testing.T) {
 		"auto_speedtest":         imported.AutoSpeedtest,
 		"country":                imported.Country,
 		"dpi":                    imported.Dpi,
+		"guest_portal":           imported.GuestPortal,
 		"lcm":                    imported.Lcm,
 		"network_optimization":   imported.NetworkOpt,
 		"teleport":               imported.Teleport,
@@ -765,7 +769,7 @@ func TestSettingUpdateWritesEveryConfiguredSection(t *testing.T) {
 			"auto_speedtest", "country", "dpi", "lcm", "network_optimization", "ntp",
 			"rsyslogd", "doh", "ips", "mgmt", "radius", "usg", "igmp_snooping",
 			"connectivity", "global_switch", "usg_geo", "ips_suppression",
-			"teleport", "magic_site_to_site_vpn",
+			"teleport", "magic_site_to_site_vpn", "guest_access",
 		} {
 			if !written[key] {
 				t.Errorf("update did not write the configured %s section (wrote %v)", key, fc.puts)

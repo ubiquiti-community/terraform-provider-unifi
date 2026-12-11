@@ -102,6 +102,7 @@ func settingImportIgnore(extra ...string) []string {
 		"doh.",
 		"dpi.",
 		"global_switch.",
+		"guest_portal.",
 		"igmp_snooping.",
 		"ips.",
 		"lcm.",
