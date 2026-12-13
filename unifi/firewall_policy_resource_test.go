@@ -331,13 +331,14 @@ func TestFirewallPolicyEndpointListFieldsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestFirewallPolicyICMPProtocolRoundTrip guards #259: zone-based firewall ICMP
-// policies (protocol "icmp"/"icmpv6") were rejected by the schema's OneOf
-// validator even though the controller accepts and returns them. This asserts
-// the protocol survives both conversion directions once the validator allows it.
+// TestFirewallPolicyICMPProtocolRoundTrip guards #259 and #818: zone-based
+// firewall ICMP and IGMP policies (protocol "icmp"/"icmpv6"/"igmp") were
+// rejected by the schema's OneOf validator even though the controller accepts
+// and returns them. This asserts the protocol survives both conversion
+// directions once the validator allows it.
 func TestFirewallPolicyICMPProtocolRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	for _, proto := range []string{"icmp", "icmpv6"} {
+	for _, proto := range []string{"icmp", "icmpv6", "igmp"} {
 		fp := &unifi.FirewallPolicy{
 			ID:       "p-icmp",
 			Name:     "allow-internal-ping",

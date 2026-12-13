@@ -9,12 +9,11 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/ubiquiti-community/go-unifi/unifi"
 )
 
-// TestFirewallPolicyProtocolValidator: the UniFi UI's Custom protocol list
-// stores IGMP policies as protocol "igmp", and importing one failed at plan
-// time with "Attribute protocol value must be one of".
+// TestFirewallPolicyProtocolValidator guards #818: the UniFi UI's Custom
+// protocol list stores IGMP policies as protocol "igmp", and importing one
+// failed at plan time with "Attribute protocol value must be one of".
 func TestFirewallPolicyProtocolValidator(t *testing.T) {
 	ctx := context.Background()
 	var resp resource.SchemaResponse
@@ -41,40 +40,5 @@ func TestFirewallPolicyProtocolValidator(t *testing.T) {
 		if got := !r.Diagnostics.HasError(); got != accepted {
 			t.Errorf("protocol %q accepted = %v, want %v", value, got, accepted)
 		}
-	}
-}
-
-func TestFirewallPolicyIGMPProtocolRoundTrip(t *testing.T) {
-	ctx := context.Background()
-	fp := &unifi.FirewallPolicy{
-		ID:       "p-igmp",
-		Name:     "allow-igmp-from-iot",
-		Action:   "ALLOW",
-		Protocol: "igmp",
-		Source: &unifi.FirewallPolicySource{
-			ZoneID:           "z1",
-			MatchingTarget:   "NETWORK",
-			PortMatchingType: "ANY",
-		},
-		Destination: &unifi.FirewallPolicyDestination{
-			ZoneID:           "z2",
-			MatchingTarget:   "ANY",
-			PortMatchingType: "ANY",
-		},
-	}
-
-	var model firewallPolicyModel
-	if d := firewallPolicyToModel(ctx, fp, &model); d.HasError() {
-		t.Fatalf("firewallPolicyToModel: %v", d)
-	}
-	if model.Protocol.ValueString() != "igmp" {
-		t.Errorf("read Protocol = %q, want igmp", model.Protocol.ValueString())
-	}
-	out, d := modelToFirewallPolicy(ctx, model)
-	if d.HasError() {
-		t.Fatalf("modelToFirewallPolicy: %v", d)
-	}
-	if out.Protocol != "igmp" {
-		t.Errorf("PUT Protocol = %q, want igmp", out.Protocol)
 	}
 }
