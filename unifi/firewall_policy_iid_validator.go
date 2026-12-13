@@ -15,7 +15,7 @@ import (
 // what another matching_target matches. None of them can be combined with an
 // IID match.
 var firewallPolicyIIDTargetConflicts = []string{
-	"ips", "ip_group_id", "network_ids", "client_macs", "web_domains", "regions",
+	"ips", "ip_group_id", "network_ids", "client_macs", "web_domains", "web_group_id", "regions",
 }
 
 // firewallPolicyIIDValidator checks the iid format the controller accepts:

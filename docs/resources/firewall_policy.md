@@ -291,6 +291,7 @@ Optional:
 - `port_matching_type` (String) How to match ports: `ANY`, `SPECIFIC`, or `OBJECT` (port group). Taken from the controller when not set; the controller assigns `ANY` to a new policy (#544).
 - `regions` (List of String) Two-letter ISO country codes to match (for example `["DE", "US"]`). Used when `matching_target` is `REGION`, which the controller only accepts on an external zone. The controller rejects an update that leaves the list empty, so a policy matching on region must always carry at least one code.
 - `web_domains` (List of String) List of domains/FQDNs to match. Used when `matching_target` is `WEB`.
+- `web_group_id` (String) ID of a `unifi_firewall_group` (`domain-group` type) to match. Used when `matching_target` is `WEB`; `matching_target_type` becomes `OBJECT`. The controller accepts `WEB` matching only on an external zone.
 
 Read-Only:
 
@@ -325,6 +326,7 @@ Optional:
 - `port_matching_type` (String) How to match ports: `ANY`, `SPECIFIC`, or `OBJECT` (port group). Taken from the controller when not set; the controller assigns `ANY` to a new policy (#544).
 - `regions` (List of String) Two-letter ISO country codes to match (for example `["DE", "US"]`). Used when `matching_target` is `REGION`, which the controller only accepts on an external zone. The controller rejects an update that leaves the list empty, so a policy matching on region must always carry at least one code.
 - `web_domains` (List of String) List of domains/FQDNs to match. Used when `matching_target` is `WEB`.
+- `web_group_id` (String) ID of a `unifi_firewall_group` (`domain-group` type) to match. Used when `matching_target` is `WEB`; `matching_target_type` becomes `OBJECT`. The controller accepts `WEB` matching only on an external zone.
 
 Read-Only:
 

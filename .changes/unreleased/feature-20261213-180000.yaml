@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_firewall_policy`: match a domain group on `source`/`destination`.** A new `web_group_id` attribute references a `unifi_firewall_group` of type `domain-group`, used with `matching_target = "WEB"`; the provider sets `matching_target_type` to `OBJECT`. The controller accepts `WEB` matching only on an external zone. Before, a policy that matched a domain group in the console could not be managed: the id was dropped on update and the controller refused it with `api.err.MissingFirewallDestinationWebGroupId`.'
+time: 2026-12-13T18:00:00.000000+08:00

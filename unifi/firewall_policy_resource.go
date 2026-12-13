@@ -318,6 +318,9 @@ type firewallPolicyEndpointModel struct {
 	ClientMACs     types.List   `tfsdk:"client_macs"`
 	IPs            types.List   `tfsdk:"ips"`
 	WebDomains     types.List   `tfsdk:"web_domains"`
+	// ID of a domain-group unifi_firewall_group, used when matching_target is
+	// WEB with matching_target_type OBJECT.
+	WebGroupID types.String `tfsdk:"web_group_id"`
 	// DPI application and application category IDs, used on a destination when
 	// matching_target is APP or APP_CATEGORY. Null when not configured: the
 	// controller omits them on every other target.
@@ -362,6 +365,7 @@ func (m firewallPolicyEndpointModel) AttributeTypes() map[string]attr.Type {
 		"client_macs":             types.ListType{ElemType: types.StringType},
 		"ips":                     types.ListType{ElemType: types.StringType},
 		"web_domains":             types.ListType{ElemType: types.StringType},
+		"web_group_id":            types.StringType,
 		"app_ids":                 types.SetType{ElemType: types.Int64Type},
 		"app_category_ids":        types.SetType{ElemType: types.Int64Type},
 		"regions":                 types.ListType{ElemType: types.StringType},
@@ -474,6 +478,15 @@ func (r *firewallPolicyResource) Schema(
 			ElementType:         types.StringType,
 			PlanModifiers: []planmodifier.List{
 				listplanmodifier.UseStateForUnknown(),
+			},
+		},
+		"web_group_id": schema.StringAttribute{
+			MarkdownDescription: "ID of a `unifi_firewall_group` (`domain-group` type) to match. Used when `matching_target` is `WEB`; " +
+				"`matching_target_type` becomes `OBJECT`. The controller accepts `WEB` matching only on an external zone.",
+			Optional: true,
+			Computed: true,
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.UseStateForUnknown(),
 			},
 		},
 		"app_ids": schema.SetAttribute{
@@ -1486,9 +1499,14 @@ func modelToFirewallPolicy(
 // "OBJECT" — overriding a stale ""/"ANY"/"SPECIFIC" from state (e.g. when a
 // policy is switched from literal ips to a group). A controller-assigned
 // "OBJECT"/"LIST" is preserved.
-func firewallPolicyMatchingTargetType(matchingTarget, currentType, ipGroupID string) string {
-	if ipGroupID != "" && currentType != "OBJECT" && currentType != "LIST" {
-		return "OBJECT"
+func firewallPolicyMatchingTargetType(
+	matchingTarget, currentType string,
+	groupIDs ...string,
+) string {
+	for _, id := range groupIDs {
+		if id != "" && currentType != "OBJECT" && currentType != "LIST" {
+			return "OBJECT"
+		}
 	}
 	if matchingTarget != "" && matchingTarget != "ANY" &&
 		(currentType == "" || currentType == "ANY") {
@@ -1507,11 +1525,12 @@ func endpointModelToSource(
 		MatchingTarget: m.MatchingTarget.ValueString(),
 		MatchingTargetType: firewallPolicyMatchingTargetType(
 			m.MatchingTarget.ValueString(), m.MatchingTargetType.ValueString(),
-			m.IPGroupID.ValueString(),
+			m.IPGroupID.ValueString(), m.WebGroupID.ValueString(),
 		),
 		Port:                  m.Port.ValueString(),
 		PortGroupID:           m.PortGroupID.ValueString(),
 		IPGroupID:             m.IPGroupID.ValueString(),
+		WebGroupID:            m.WebGroupID.ValueString(),
 		PortMatchingType:      m.PortMatchingType.ValueString(),
 		MatchOppositeIPs:      m.MatchOppositeIPs.ValueBool(),
 		MatchOppositeNetworks: m.MatchOppositeNetworks.ValueBool(),
@@ -1549,11 +1568,12 @@ func endpointModelToDestination(
 		MatchingTarget: m.MatchingTarget.ValueString(),
 		MatchingTargetType: firewallPolicyMatchingTargetType(
 			m.MatchingTarget.ValueString(), m.MatchingTargetType.ValueString(),
-			m.IPGroupID.ValueString(),
+			m.IPGroupID.ValueString(), m.WebGroupID.ValueString(),
 		),
 		Port:                  m.Port.ValueString(),
 		PortGroupID:           m.PortGroupID.ValueString(),
 		IPGroupID:             m.IPGroupID.ValueString(),
+		WebGroupID:            m.WebGroupID.ValueString(),
 		PortMatchingType:      m.PortMatchingType.ValueString(),
 		MatchOppositeIPs:      m.MatchOppositeIPs.ValueBool(),
 		MatchOppositeNetworks: m.MatchOppositeNetworks.ValueBool(),
@@ -1764,6 +1784,7 @@ func apiSourceToEndpointModel(
 		Port:                  portToStringValue(src.Port),
 		PortGroupID:           types.StringValue(src.PortGroupID),
 		IPGroupID:             types.StringValue(src.IPGroupID),
+		WebGroupID:            types.StringValue(src.WebGroupID),
 		PortMatchingType:      types.StringValue(src.PortMatchingType),
 		MatchOppositeIPs:      types.BoolValue(src.MatchOppositeIPs),
 		MatchOppositeNetworks: types.BoolValue(src.MatchOppositeNetworks),
@@ -1812,6 +1833,7 @@ func apiDestinationToEndpointModel(
 		Port:                  portToStringValue(dst.Port),
 		PortGroupID:           types.StringValue(dst.PortGroupID),
 		IPGroupID:             types.StringValue(dst.IPGroupID),
+		WebGroupID:            types.StringValue(dst.WebGroupID),
 		PortMatchingType:      types.StringValue(dst.PortMatchingType),
 		MatchOppositeIPs:      types.BoolValue(dst.MatchOppositeIPs),
 		MatchOppositeNetworks: types.BoolValue(dst.MatchOppositeNetworks),
