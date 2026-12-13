@@ -117,7 +117,7 @@ func (r *firewallGroupResource) Schema(
 	resp *resource.SchemaResponse,
 ) {
 	resp.Schema = schema.Schema{
-		Description: "`unifi_firewall_group` manages groups of addresses or ports for use in firewall rules (`unifi_firewall_rule`).",
+		Description: "`unifi_firewall_group` manages groups of addresses, ports or domain names for use in firewall rules (`unifi_firewall_rule`) and policies.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -141,10 +141,15 @@ func (r *firewallGroupResource) Schema(
 				Required:    true,
 			},
 			"type": schema.StringAttribute{
-				Description: "The type of the firewall group. Must be one of: `address-group`, `port-group`, or `ipv6-address-group`.",
+				Description: "The type of the firewall group. Must be one of: `address-group`, `port-group`, `ipv6-address-group`, or `domain-group` (hostnames such as `example.com`; needs a controller that supports domain groups, UniFi Network 10.5 or later, as older ones reject it).",
 				Required:    true,
 				Validators: []validator.String{
-					stringvalidator.OneOf("address-group", "port-group", "ipv6-address-group"),
+					stringvalidator.OneOf(
+						"address-group",
+						"port-group",
+						"ipv6-address-group",
+						"domain-group",
+					),
 				},
 			},
 			"members": schema.SetAttribute{

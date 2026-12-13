@@ -1,7 +1,7 @@
 # unifi_firewall_group manages reusable groups of addresses or ports that can be
 # referenced from firewall rules (unifi_firewall_rule) and port forwards.
 #
-# The "type" attribute must be one of: address-group, port-group, ipv6-address-group.
+# The "type" attribute must be one of: address-group, port-group, ipv6-address-group, domain-group.
 
 # An address-group of IPv4 hosts/subnets, e.g. trusted admin workstations.
 resource "unifi_firewall_group" "admin_hosts" {
@@ -35,6 +35,17 @@ resource "unifi_firewall_group" "ipv6_servers" {
   members = [
     "2001:db8:1::10",
     "2001:db8:2::/64",
+  ]
+}
+
+# A domain-group of hostnames.
+resource "unifi_firewall_group" "ota_domains" {
+  name = "ota-domains"
+  type = "domain-group"
+
+  members = [
+    "updates.example.com",
+    "downloads.example.com",
   ]
 }
 
