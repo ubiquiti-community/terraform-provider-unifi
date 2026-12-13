@@ -153,7 +153,9 @@ func (r *firewallGroupResource) Schema(
 				},
 			},
 			"members": schema.SetAttribute{
-				Description: "The members of the firewall group.",
+				Description: "The members of the firewall group. For `domain-group` the controller " +
+					"accepts only plain hostnames such as `example.com`, at least one and without " +
+					"duplicates; it rejects empty lists, wildcards and IP addresses.",
 				Required:    true,
 				ElementType: types.StringType,
 			},

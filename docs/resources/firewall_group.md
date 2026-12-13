@@ -88,7 +88,7 @@ resource "unifi_firewall_group" "ota_domains" {
 
 ### Required
 
-- `members` (Set of String) The members of the firewall group.
+- `members` (Set of String) The members of the firewall group. For `domain-group` the controller accepts only plain hostnames such as `example.com`, at least one and without duplicates; it rejects empty lists, wildcards and IP addresses.
 - `name` (String) The name of the firewall group.
 - `type` (String) The type of the firewall group. Must be one of: `address-group`, `port-group`, `ipv6-address-group`, or `domain-group` (hostnames such as `example.com`; needs a controller that supports domain groups, UniFi Network 10.5 or later, as older ones reject it).
 
