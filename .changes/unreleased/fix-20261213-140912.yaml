@@ -1,0 +1,3 @@
+kind: fix
+body: Firewall policy `protocol` accepts `igmp`, which the controller stores for IGMP policies made in the UI. Importing such a policy failed at plan time with "Attribute protocol value must be one of".
+time: 2026-12-13T14:09:12.564222-07:00
