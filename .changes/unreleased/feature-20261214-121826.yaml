@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_device_guard`: manage site Device Guard settings and read assigned decoys on Network 11.2 and later.**'
+time: 2026-12-14T12:18:26.358715633-08:00
