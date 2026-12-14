@@ -1,0 +1,1 @@
+terraform import unifi_device_guard.example default
