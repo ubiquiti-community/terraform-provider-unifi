@@ -96,9 +96,11 @@ func testAccSettingIpsHoneypotPreCheck(t *testing.T) {
 // the other tests pass it in extra.
 func settingImportIgnore(extra ...string) []string {
 	return append([]string{
+		"auto_backup.",
 		"auto_speedtest.",
 		"connectivity.",
 		"country.",
+		"data_retention.",
 		"doh.",
 		"dpi.",
 		"global_switch.",

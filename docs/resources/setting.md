@@ -209,9 +209,11 @@ resource "unifi_setting" "etherlighting" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
+- `auto_backup` (Attributes) Scheduled backups of the Network application, stored by the controller in the console-wide `super_mgmt` setting. Fields of that setting this block does not model are left unchanged. (see [below for nested schema](#nestedatt--auto_backup))
 - `auto_speedtest` (Attributes) Periodic automated internet speed test settings. (see [below for nested schema](#nestedatt--auto_speedtest))
 - `connectivity` (Attributes) Wireless meshing and uplink connectivity (Settings > WiFi > Wireless Meshing). Disabling meshing frees the standby mesh radio and doubles the per-band SSID budget: with meshing on, APs reserve a hidden backhaul SSID and allow 4 SSIDs per band instead of 8. The controller-generated mesh SSID and pre-shared key are not exposed and are preserved across updates, as are any options this block does not model. (see [below for nested schema](#nestedatt--connectivity))
 - `country` (Attributes) Regulatory country settings. (see [below for nested schema](#nestedatt--country))
+- `data_retention` (Attributes) How long the controller keeps statistics, stored in the console-wide `super_mgmt` setting. Fields of that setting this block does not model are left unchanged. (see [below for nested schema](#nestedatt--data_retention))
 - `doh` (Attributes) Encrypted DNS (DNS-over-HTTPS) settings. (see [below for nested schema](#nestedatt--doh))
 - `dpi` (Attributes) Deep Packet Inspection (DPI) settings. (see [below for nested schema](#nestedatt--dpi))
 - `etherlighting` (Attributes) Site-wide Etherlighting colors for switches with per-port LED lighting. Switches in `speed` mode color each port by its link speed, those in `network` mode by its network; set the mode per switch with `unifi_device`'s `etherlighting` block. Each list replaces the controller's list when set and is left untouched when omitted. (see [below for nested schema](#nestedatt--etherlighting))
@@ -240,6 +242,19 @@ resource "unifi_setting" "etherlighting" {
 
 - `id` (String) The ID of the settings.
 
+<a id="nestedatt--auto_backup"></a>
+### Nested Schema for `auto_backup`
+
+Optional:
+
+- `cron_expr` (String) Cron expression controlling when a backup runs (e.g. `0 1 * * *`). Taken from the controller when not set.
+- `enabled` (Boolean) Whether scheduled backups are enabled. Taken from the controller when not set.
+- `history_days` (Number) Days of history included in each backup; `0` backs up the settings only. Taken from the controller when not set.
+- `max_files` (Number) Number of backup files kept. Taken from the controller when not set.
+- `post_actions` (List of String) Where each backup is copied: `copy_local` and/or `copy_cloud`. Cannot be emptied once set. Taken from the controller when not set.
+- `timezone` (String) IANA time zone `cron_expr` is evaluated in (e.g. `Europe/Berlin`). Taken from the controller when not set.
+
+
 <a id="nestedatt--auto_speedtest"></a>
 ### Nested Schema for `auto_speedtest`
 
@@ -266,6 +281,20 @@ Optional:
 Required:
 
 - `code` (Number) Regulatory country code (ISO 3166-1 numeric).
+
+
+<a id="nestedatt--data_retention"></a>
+### Nested Schema for `data_retention`
+
+Optional:
+
+- `daily_scale_hours` (Number) Hours daily statistics are kept. Taken from the controller when not set.
+- `five_minute_scale_hours` (Number) Hours 5-minute statistics are kept. Taken from the controller when not set.
+- `hourly_scale_hours` (Number) Hours hourly statistics are kept. Taken from the controller when not set.
+- `monthly_scale_hours` (Number) Hours monthly statistics are kept. Taken from the controller when not set.
+- `other_hours` (Number) Hours other historical data are kept. Taken from the controller when not set.
+- `per_client_stats_enabled` (Boolean) Whether time-series statistics are kept per client. Taken from the controller when not set.
+- `setting_preference` (String) Configuration mode: `auto` or `manual`. The retention hours apply in `manual` mode. Taken from the controller when not set.
 
 
 <a id="nestedatt--doh"></a>
