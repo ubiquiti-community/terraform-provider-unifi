@@ -216,6 +216,7 @@ resource "unifi_setting" "etherlighting" {
 - `dpi` (Attributes) Deep Packet Inspection (DPI) settings. (see [below for nested schema](#nestedatt--dpi))
 - `etherlighting` (Attributes) Site-wide Etherlighting colors for switches with per-port LED lighting. Switches in `speed` mode color each port by its link speed, those in `network` mode by its network; set the mode per switch with `unifi_device`'s `etherlighting` block. Each list replaces the controller's list when set and is left untouched when omitted. (see [below for nested schema](#nestedatt--etherlighting))
 - `firmware_update` (Attributes) Release channels for updates (Settings > Control Plane > Updates). `mgmt.auto_upgrade` controls whether device firmware is installed automatically; this block controls which channel it comes from. (see [below for nested schema](#nestedatt--firmware_update))
+- `global_nat` (Attributes) Global NAT Settings: which networks get the gateway's automatic source NAT (masquerade) for their internet traffic, shown on each network as "Auto Internet Source IP / NAT". (see [below for nested schema](#nestedatt--global_nat))
 - `global_switch` (Attributes) Site-wide switch settings (Settings > Networks > Global Switch Settings). On current controllers jumbo frames are only honored here, not via `unifi_device.jumboframe_enabled`. Options not exposed by this block are preserved across updates. (see [below for nested schema](#nestedatt--global_switch))
 - `igmp_snooping` (Attributes) Site-level IGMP snooping setting. On UniFi Network 10.3.x+ the effective IGMP snooping toggle lives here rather than on each network. Advanced querier/flood options configured in the UI are preserved across updates. (see [below for nested schema](#nestedatt--igmp_snooping))
 - `ips` (Attributes) Intrusion Prevention System (IPS/IDS) and threat management settings. Basic IDS/IPS uses the built-in Emerging Threats ruleset and is free. A UniFi CyberSecure subscription adds enhanced threat intelligence from Proofpoint and Cloudflare on top of the base ruleset. (see [below for nested schema](#nestedatt--ips))
@@ -334,6 +335,18 @@ Optional:
 
 - `controller_channel` (String) The channel the Network application itself is updated from on a self-hosted controller, with the same values as `firmware_channel`. A UniFi OS console updates the application through UniFi OS instead and stores no value. Taken from the controller when not set.
 - `firmware_channel` (String) The channel firmware for adopted UniFi devices (access points, switches) is offered from: `release`, `release-candidate`, `beta`, `alpha` or `internal`. Taken from the controller when not set.
+
+
+<a id="nestedatt--global_nat"></a>
+### Nested Schema for `global_nat`
+
+Required:
+
+- `mode` (String) `auto` masquerades every network, `custom` every network except those in `excluded_network_ids`, and `off` none.
+
+Optional:
+
+- `excluded_network_ids` (List of String) IDs of the networks left out of masquerade NAT in `custom` mode. `[]` clears the list. Taken from the controller when not set.
 
 
 <a id="nestedatt--global_switch"></a>

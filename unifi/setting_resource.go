@@ -324,6 +324,7 @@ type settingResourceModel struct {
 	Country            types.Object   `tfsdk:"country"`
 	Dpi                types.Object   `tfsdk:"dpi"`
 	FirmwareUpdate     types.Object   `tfsdk:"firmware_update"`
+	GlobalNat          types.Object   `tfsdk:"global_nat"`
 	Lcm                types.Object   `tfsdk:"lcm"`
 	NetworkOpt         types.Object   `tfsdk:"network_optimization"`
 	Teleport           types.Object   `tfsdk:"teleport"`
@@ -2180,6 +2181,7 @@ func (r *settingResource) Schema(
 					},
 				},
 			},
+			"global_nat": globalNatSchemaAttribute(),
 			"global_switch": schema.SingleNestedAttribute{
 				MarkdownDescription: "Site-wide switch settings (Settings > Networks > Global Switch Settings). " +
 					"On current controllers jumbo frames are only honored here, not via `unifi_device.jumboframe_enabled`. " +
@@ -2841,6 +2843,13 @@ func (r *settingResource) Create(
 		}
 	}
 
+	if isKnown(data.GlobalNat) {
+		r.persistGlobalNat(ctx, site, data.GlobalNat, "Creating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !data.Lcm.IsNull() && !data.Lcm.IsUnknown() {
 		var m settingLcmModel
 		resp.Diagnostics.Append(data.Lcm.As(ctx, &m, basetypes.ObjectAsOptions{})...)
@@ -3307,6 +3316,14 @@ func (r *settingResource) Update(
 		}
 	}
 
+	if !config.GlobalNat.IsNull() && isKnown(plan.GlobalNat) &&
+		settingSectionChanged(plan.GlobalNat, state.GlobalNat) {
+		r.persistGlobalNat(ctx, site, plan.GlobalNat, "Updating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !config.Lcm.IsNull() && !plan.Lcm.IsNull() && !plan.Lcm.IsUnknown() &&
 		settingSectionChanged(plan.Lcm, state.Lcm) {
 		var m settingLcmModel
@@ -3735,6 +3752,7 @@ func (r *settingResource) readImportedSettings(
 		{&data.Country, (*settings.Country)(nil), countryAttrTypes},
 		{&data.Dpi, (*settings.Dpi)(nil), dpiAttrTypes},
 		{&data.FirmwareUpdate, (*settings.SuperFwupdate)(nil), firmwareUpdateAttrTypes},
+		{&data.GlobalNat, (*settings.GlobalNat)(nil), globalNatAttrTypes},
 		{&data.Lcm, (*settings.Lcm)(nil), lcmAttrTypes},
 		{&data.NetworkOpt, (*settings.NetworkOptimization)(nil), networkOptimizationAttrTypes},
 		{&data.Teleport, (*settings.Teleport)(nil), teleportAttrTypes},
@@ -3959,6 +3977,11 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.FirmwareUpdate = types.ObjectNull(firmwareUpdateAttrTypes)
+	}
+
+	r.readGlobalNat(ctx, site, data, diags)
+	if diags.HasError() {
+		return
 	}
 
 	// LCM settings
