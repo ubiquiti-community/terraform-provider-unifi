@@ -392,6 +392,12 @@ func (r *wireguardPeerResource) Read(
 	}
 
 	peer, err := r.client.GetWireGuardPeer(ctx, site, networkID, id)
+	if _, ok := err.(*unifi.NotFoundError); ok {
+		peer, err = r.adoptMigratedPeer(ctx, site, networkID, id, data.PublicKey.ValueString())
+		if err == nil && peer == nil {
+			err = &unifi.NotFoundError{}
+		}
+	}
 	if err != nil {
 		if _, ok := err.(*unifi.NotFoundError); ok {
 			removeResourceOnRead(ctx, resp, identity)
@@ -415,6 +421,39 @@ func (r *wireguardPeerResource) Read(
 	}
 	resp.Diagnostics.Append(resp.Identity.Set(ctx, identity)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// adoptMigratedPeer finds a peer Network 11 re-keyed. The upgrade re-keys
+// the peer and its server network, so the stored network_id no longer
+// lists any peers. The REST network endpoint still answers the server's old
+// ObjectID with the network under its new UUID, and a public key is unique
+// within a server, so the peer is the one under that UUID with the stored
+// public key.
+func (r *wireguardPeerResource) adoptMigratedPeer(
+	ctx context.Context,
+	site, networkID, id, publicKey string,
+) (*unifi.WireGuardPeer, error) {
+	if publicKey == "" || !isLegacyObjectID(networkID) {
+		return nil, nil
+	}
+	server, err := r.client.GetNetwork(ctx, site, networkID)
+	if err != nil {
+		if _, ok := err.(*unifi.NotFoundError); ok {
+			return nil, nil
+		}
+		return nil, err
+	}
+	peer, err := adoptMigrated(id,
+		func() ([]unifi.WireGuardPeer, error) {
+			return r.client.ListWireGuardPeers(ctx, site, server.ID)
+		},
+		func(p unifi.WireGuardPeer) string { return p.ID },
+		func(p unifi.WireGuardPeer) bool { return p.PublicKey == publicKey })
+	if peer != nil && peer.NetworkID == "" {
+		// The list is scoped by its URL and does not repeat the server.
+		peer.NetworkID = server.ID
+	}
+	return peer, err
 }
 
 func (r *wireguardPeerResource) Update(
