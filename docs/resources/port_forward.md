@@ -112,7 +112,7 @@ resource "unifi_port_forward" "game_server" {
 ### Optional
 
 - `destination_ips` (Attributes List) Additional destination IP/interface pairs for the port forwarding rule, used for multi-WAN setups. (see [below for nested schema](#nestedatt--destination_ips))
-- `enabled` (Boolean, Deprecated) Specifies whether the port forwarding rule is enabled or not. Taken from the controller when not set: a rule disabled on the controller stays disabled, rather than being re-enabled by a plan that does not mention it (#544).
+- `enabled` (Boolean) Specifies whether the port forwarding rule is enabled. A new rule is created enabled when this is not set. For an existing or imported rule the controller's value is kept when this is not set, so a rule disabled on the controller is never re-enabled by a plan that does not mention it (#544).
 - `forward` (Attributes) Forward destination configuration. (see [below for nested schema](#nestedatt--forward))
 - `logging` (Boolean) Specifies whether to enable syslog logging for forwarded traffic. Taken from the controller when not set; a new rule is created with it off (#544).
 - `name` (String) The name of the port forwarding rule.
