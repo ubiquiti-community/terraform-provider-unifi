@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.70.2] - 2026-12-15
+
+### 🐛 Bug Fixes
+
+- **`unifi_port_forward` creates a new rule enabled when `enabled` is not set, and `enabled` is no longer deprecated.** Since v0.62 a rule declared without `enabled` was created disabled, so a working rule needed the deprecated attribute (#553). A new rule is now created enabled, as in the UniFi UI. An existing or imported rule still keeps the controller's value, so a rule disabled on the controller is never re-enabled by a plan that does not mention it.
+
 ## [v0.70.1] - 2026-12-03
 
 ### 🐛 Bug Fixes
