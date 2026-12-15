@@ -234,6 +234,7 @@ resource "unifi_setting" "etherlighting" {
 - `syslog` (Attributes) Remote syslog (rsyslogd) settings. (see [below for nested schema](#nestedatt--syslog))
 - `teleport` (Attributes) Teleport, the one-click remote access VPN into the site. (see [below for nested schema](#nestedatt--teleport))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
+- `traffic_flow` (Attributes) Flow logging (Settings > CyberSecure > Traffic Logging): which traffic is logged as flows. Attributes not set are taken from the controller. (see [below for nested schema](#nestedatt--traffic_flow))
 - `usg` (Attributes) USG settings. (see [below for nested schema](#nestedatt--usg))
 
 ### Read-Only
@@ -662,6 +663,17 @@ Optional:
 - `delete` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 - `read` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Read operations occur during any refresh or planning operation when refresh is enabled.
 - `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+
+
+<a id="nestedatt--traffic_flow"></a>
+### Nested Schema for `traffic_flow`
+
+Optional:
+
+- `enabled_allowed_traffic` (Boolean) Log allowed traffic as well as blocked traffic ("All Traffic"), which may increase resource usage. When `false`, flow logging is limited to blocked traffic.
+- `gateway_dns_enabled` (Boolean) Additional flows: log local traffic from devices that use the UniFi gateway as their DNS server.
+- `unifi_device_management_enabled` (Boolean) Additional flows: log management and connectivity traffic from UniFi devices.
+- `unifi_services_enabled` (Boolean) Additional flows: log traffic from UniFi devices to online services such as Site Manager.
 
 
 <a id="nestedatt--usg"></a>
