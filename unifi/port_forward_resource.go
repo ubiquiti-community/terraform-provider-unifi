@@ -336,27 +336,23 @@ func (r *portForwardResource) Schema(
 				},
 			},
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Specifies whether the port forwarding rule is enabled or not. Taken from the controller when not set: a rule disabled on the controller stays disabled, rather than being re-enabled by a plan that does not mention it (#544).",
-				Optional:            true,
-				Computed:            true,
+				MarkdownDescription: "Specifies whether the port forwarding rule is enabled. A new rule is " +
+					"created enabled when this is not set. For an existing or imported rule the " +
+					"controller's value is kept when this is not set, so a rule disabled on the " +
+					"controller is never re-enabled by a plan that does not mention it (#544).",
+				Optional: true,
+				Computed: true,
+				// Not deprecated: this is the only way to manage whether a rule
+				// is on, and a rule kept declared and disabled (maintenance
+				// access reopened from time to time) is a legitimate use. The
+				// deprecation dated from 2020 ("disabled rules should just be
+				// deleted"); with no create default it forced every new
+				// configuration to use the deprecated attribute just to get a
+				// working rule, as reported upstream in paultyng#255/#258 and
+				// again after #553 dropped the static default.
 				PlanModifiers: []planmodifier.Bool{
-					boolplanmodifier.UseStateForUnknown(),
+					planmodifiers.BoolDefaultOnCreate(true),
 				},
-				// The previous wording - "instead of disabling a port forwarding
-				// rule you can remove it from your configuration" - reads as
-				// advice to delete the `enabled = false` line, whose failure
-				// mode is a WAN port reopening. It also does not fit a site
-				// where disabled rules already exist, such as maintenance
-				// access that is reopened periodically rather than rewritten
-				// each time. Keeping the attribute declared is a legitimate
-				// choice, so say what is actually deprecated and what is safe.
-				DeprecationMessage: "Deprecated: this attribute may be removed in a future release, " +
-					"and a rule you no longer want is better deleted than left declared and disabled. " +
-					"Keeping it declared as `enabled = false` is still supported and still correct for " +
-					"a rule you reopen periodically (maintenance access, for instance). Removing just " +
-					"the attribute while keeping the resource is safe as of #544: an existing rule's " +
-					"value is held, and a newly created rule is written disabled, so no port is " +
-					"opened by omission either way.",
 			},
 			"timeouts": timeouts.Attributes(
 				ctx,
