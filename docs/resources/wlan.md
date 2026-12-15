@@ -97,8 +97,8 @@ resource "unifi_wlan" "wifi" {
 - `is_guest` (Boolean) Indicates that this is a guest WLAN and should use guest behaviors.
 - `l2_isolation` (Boolean) Isolates stations on layer 2 (ethernet) level.
 - `mac_filter` (Attributes) MAC address filtering configuration. (see [below for nested schema](#nestedatt--mac_filter))
-- `minimum_data_rate_2g_kbps` (Number) Minimum data rate for 2G clients in Kbps. When unset, the controller assigns a value (e.g. `1000` in `auto` mode), so this is computed rather than defaulted to `0`.
-- `minimum_data_rate_5g_kbps` (Number) Minimum data rate for 5G clients in Kbps. When unset, the controller assigns a value (e.g. `6000` in `auto` mode), so this is computed rather than defaulted to `0`.
+- `minimum_data_rate_2g_kbps` (Number) Minimum data rate for 2G clients in Kbps. When unset, the controller assigns a value (e.g. `1000` in `auto` mode), so this is computed rather than defaulted to `0`. `0` turns the band's minimum rate off, and a band that is off on the controller reads as `0`.
+- `minimum_data_rate_5g_kbps` (Number) Minimum data rate for 5G clients in Kbps. When unset, the controller assigns a value (e.g. `6000` in `auto` mode), so this is computed rather than defaulted to `0`. `0` turns the band's minimum rate off, and a band that is off on the controller reads as `0`.
 - `minrate_setting_preference` (String) Minimum rate setting preference. Defaults to `auto` for a newly created WLAN; an existing WLAN keeps the controller's value when unset.
 - `mlo_enabled` (Boolean) Enable Multi-Link Operation (6 GHz).
 - `multicast_enhance` (Boolean) Indicates whether or not Multicast Enhance is turned of for the network.
