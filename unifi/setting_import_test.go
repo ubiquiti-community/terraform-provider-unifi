@@ -431,6 +431,8 @@ var allSettingDocuments = map[string]string{
 		"enabled_categories":[],"enabled_networks":["lan-a"],"honeypot":[]}`,
 	"radius": `{"key":"radius","accounting_enabled":false,"acct_port":1813,"auth_port":1812,
 		"interim_update_interval":3600,"x_secret":"radius-secret"}`,
+	"ssl_inspection": `{"key":"ssl_inspection","state":"off",
+		"identity_certificate_all_users":true}`,
 	"connectivity":  `{"key":"connectivity","enabled":false,"uplink_type":"gateway"}`,
 	"dpi":           fakeSettingDocuments["dpi"],
 	"rsyslogd":      fakeSettingDocuments["rsyslogd"],
@@ -513,6 +515,7 @@ func TestSettingImportByIdentityReadsEverySection(t *testing.T) {
 		"ips":                    imported.Ips,
 		"mgmt":                   imported.Mgmt,
 		"radius":                 imported.Radius,
+		"ssl_inspection":         imported.SslInspection,
 		"usg":                    imported.USG,
 		"igmp_snooping":          imported.IgmpSnooping,
 		"connectivity":           imported.Connectivity,
@@ -765,6 +768,7 @@ func TestSettingUpdateWritesEveryConfiguredSection(t *testing.T) {
 			"auto_speedtest", "country", "dpi", "lcm", "network_optimization", "ntp",
 			"rsyslogd", "doh", "ips", "mgmt", "radius", "usg", "igmp_snooping",
 			"connectivity", "global_switch", "usg_geo", "ips_suppression",
+			"ssl_inspection",
 			"teleport", "magic_site_to_site_vpn",
 		} {
 			if !written[key] {

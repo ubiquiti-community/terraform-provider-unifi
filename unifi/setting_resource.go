@@ -335,6 +335,7 @@ type settingResourceModel struct {
 	Mgmt               types.Object   `tfsdk:"mgmt"`
 	Radius             types.Object   `tfsdk:"radius"`
 	Snmp               types.Object   `tfsdk:"snmp"`
+	SslInspection      types.Object   `tfsdk:"ssl_inspection"`
 	USG                types.Object   `tfsdk:"usg"`
 	IgmpSnooping       types.Object   `tfsdk:"igmp_snooping"`
 	GlobalSwitch       types.Object   `tfsdk:"global_switch"`
@@ -1574,6 +1575,7 @@ func (r *settingResource) Schema(
 					int64validator.AlsoRequires(path.MatchRoot("radius_secret_wo")),
 				},
 			},
+			"ssl_inspection": sslInspectionSchemaAttribute(),
 			"snmp": schema.SingleNestedAttribute{
 				MarkdownDescription: "SNMP agent settings (Settings > System > SNMP): " +
 					"a v1/v2c community and a single SNMPv3 user. Only configured SNMP settings are read; import does not populate this attribute.",
@@ -3060,6 +3062,13 @@ func (r *settingResource) Create(
 		}
 	}
 
+	if isKnown(data.SslInspection) {
+		r.persistSslInspection(ctx, site, data.SslInspection, "Creating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !data.USG.IsNull() && !data.USG.IsUnknown() {
 		var usg settingUSGModel
 		resp.Diagnostics.Append(data.USG.As(ctx, &usg, basetypes.ObjectAsOptions{})...)
@@ -3535,6 +3544,14 @@ func (r *settingResource) Update(
 		}
 	}
 
+	if !config.SslInspection.IsNull() && isKnown(plan.SslInspection) &&
+		settingSectionChanged(plan.SslInspection, state.SslInspection) {
+		r.persistSslInspection(ctx, site, plan.SslInspection, "Updating", &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if !config.USG.IsNull() && !plan.USG.IsNull() && !plan.USG.IsUnknown() &&
 		settingSectionChanged(plan.USG, state.USG) {
 		var usg settingUSGModel
@@ -3745,6 +3762,7 @@ func (r *settingResource) readImportedSettings(
 		{&data.Ips, (*settings.Ips)(nil), ipsAttrTypes},
 		{&data.Mgmt, (*settings.Mgmt)(nil), mgmtAttrTypes},
 		{&data.Radius, (*settings.Radius)(nil), radiusAttrTypes},
+		{&data.SslInspection, (*settings.SslInspection)(nil), sslInspectionAttrTypes},
 		{&data.USG, (*settings.Usg)(nil), usgAttrTypes},
 		{&data.IgmpSnooping, (*settings.IgmpSnooping)(nil), igmpSnoopingAttrTypes},
 		{&data.Connectivity, (*settings.Connectivity)(nil), connectivityAttrTypes},
@@ -4315,6 +4333,11 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.Snmp = types.ObjectNull(snmpAttrTypes)
+	}
+
+	r.readSslInspection(ctx, site, data, diags)
+	if diags.HasError() {
+		return
 	}
 
 	// USG settings

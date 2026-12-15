@@ -231,6 +231,7 @@ resource "unifi_setting" "etherlighting" {
 - `radius_secret_wo_version` (Number) Version counter for `radius_secret_wo`. Increment this value to trigger a RADIUS secret update.
 - `site` (String) The name of the site to associate the settings with.
 - `snmp` (Attributes) SNMP agent settings (Settings > System > SNMP): a v1/v2c community and a single SNMPv3 user. Only configured SNMP settings are read; import does not populate this attribute. (see [below for nested schema](#nestedatt--snmp))
+- `ssl_inspection` (Attributes) SSL inspection, shown as Deep Inspection in Settings > CyberSecure: decrypting and inspecting encrypted traffic. Only the mode is managed: inspection profiles, the inspection certificate and its distribution to users keep their controller values. (see [below for nested schema](#nestedatt--ssl_inspection))
 - `syslog` (Attributes) Remote syslog (rsyslogd) settings. (see [below for nested schema](#nestedatt--syslog))
 - `teleport` (Attributes) Teleport, the one-click remote access VPN into the site. (see [below for nested schema](#nestedatt--teleport))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
@@ -608,6 +609,14 @@ Optional:
 - `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only SNMPv3 password (Terraform 1.11+), never stored in plan or state; accepts ephemeral values. Mutually exclusive with `password`. Set `password_wo_version` and change it to rotate this password. Changing only this value does not trigger an update. External password changes are not detected.
 - `password_wo_version` (Number) Positive version for `password_wo`. Required with `password_wo`; change it whenever the write-only password should be applied. The version is stored in state. An unchanged version preserves the controller password during other updates.
 - `username` (String) SNMPv3 username.
+
+
+<a id="nestedatt--ssl_inspection"></a>
+### Nested Schema for `ssl_inspection`
+
+Required:
+
+- `state` (String) SSL inspection mode: `off`, `simple` (inspect with the default inspection profile) or `advanced` (inspect with the custom inspection profiles, of which the UI requires at least one).
 
 
 <a id="nestedatt--syslog"></a>
