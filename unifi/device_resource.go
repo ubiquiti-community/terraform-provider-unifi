@@ -1881,6 +1881,14 @@ func (r *deviceResource) Update(
 		return
 	}
 
+	// A change to provider-side settings only (e.g. forget_on_destroy after an
+	// import) has nothing to send; go-unifi would still PUT an empty patch.
+	if newState, ok := providerSideOnlyUpdate(req.Plan.Raw, req.State.Raw); ok {
+		resp.State.Raw = newState
+		resp.Diagnostics.Append(resp.Identity.SetAttribute(ctx, path.Root("mac"), state.MAC)...)
+		return
+	}
+
 	// Read current device state and merge with planned changes
 	site := plan.Site.ValueString()
 	if site == "" {
@@ -1995,6 +2003,47 @@ func (r *deviceResource) Update(
 	resp.Diagnostics.Append(resp.Identity.SetAttribute(ctx, path.Root("mac"), plan.MAC)...)
 	diags = resp.State.Set(ctx, plan)
 	resp.Diagnostics.Append(diags...)
+}
+
+// deviceProviderSideAttributes are never sent to the controller.
+var deviceProviderSideAttributes = []string{"allow_adoption", "forget_on_destroy", "timeouts"}
+
+// providerSideOnlyUpdate returns the new state and true when plan differs from
+// prior only in deviceProviderSideAttributes. Values the plan leaves unknown
+// (computed, not configured) keep their prior value, which is what a write that
+// changes nothing on the controller would read back.
+func providerSideOnlyUpdate(plan, prior tftypes.Value) (tftypes.Value, bool) {
+	resolved, err := tftypes.Transform(
+		plan,
+		func(p *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
+			if !v.IsKnown() {
+				if pv, _, err := tftypes.WalkAttributePath(prior, p); err == nil {
+					if pv, ok := pv.(tftypes.Value); ok {
+						return pv, nil
+					}
+				}
+			}
+			return v, nil
+		},
+	)
+	if err != nil || !resolved.IsFullyKnown() {
+		return plan, false
+	}
+	diffs, err := prior.Diff(resolved)
+	if err != nil {
+		return plan, false
+	}
+	for _, d := range diffs {
+		steps := d.Path.Steps()
+		if len(steps) == 0 {
+			return plan, false
+		}
+		name, ok := steps[0].(tftypes.AttributeName)
+		if !ok || !slices.Contains(deviceProviderSideAttributes, string(name)) {
+			return plan, false
+		}
+	}
+	return resolved, true
 }
 
 func (r *deviceResource) Delete(

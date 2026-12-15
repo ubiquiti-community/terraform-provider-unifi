@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_device`: changing only `forget_on_destroy`, `allow_adoption` or `timeouts` no longer writes to the device.** These settings are never sent to the controller, yet the update still sent an empty `PUT` to the device and waited for it to reconnect, so turning `forget_on_destroy` off after an import touched a live device. The new values are now saved to state without a request to the controller (#798 by @jkossis)'
+time: 2026-12-04T08:00:00.000000+01:00
