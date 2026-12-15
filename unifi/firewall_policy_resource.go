@@ -742,9 +742,8 @@ func (r *firewallPolicyResource) Schema(
 				MarkdownDescription: "The ordering index of the policy within its zone-pair, " +
 					"assigned by the controller. **Read-only:** UniFi does not accept a " +
 					"client-supplied index on create or update (the policy is always appended " +
-					"to the end of its source/destination zone-pair), and the supported API " +
-					"exposes no reorder operation, so policy ordering cannot be managed through " +
-					"this provider. Reorder policies in the UniFi UI if needed.",
+					"to the end of its source/destination zone-pair). To manage the order of " +
+					"the policies of a zone pair, use `unifi_firewall_policy_ordering`.",
 				Computed: true,
 			},
 			"create_allow_respond": schema.BoolAttribute{

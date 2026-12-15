@@ -261,7 +261,7 @@ resource "unifi_firewall_policy" "block_doh" {
 
 - `icmp` (Attributes) ICMP type matching modes. Managed by the UniFi controller; the provider round-trips them so updates are accepted. (see [below for nested schema](#nestedatt--icmp))
 - `id` (String) The ID of the firewall policy.
-- `index` (Number) The ordering index of the policy within its zone-pair, assigned by the controller. **Read-only:** UniFi does not accept a client-supplied index on create or update (the policy is always appended to the end of its source/destination zone-pair), and the supported API exposes no reorder operation, so policy ordering cannot be managed through this provider. Reorder policies in the UniFi UI if needed.
+- `index` (Number) The ordering index of the policy within its zone-pair, assigned by the controller. **Read-only:** UniFi does not accept a client-supplied index on create or update (the policy is always appended to the end of its source/destination zone-pair). To manage the order of the policies of a zone pair, use `unifi_firewall_policy_ordering`.
 
 <a id="nestedatt--destination"></a>
 ### Nested Schema for `destination`
