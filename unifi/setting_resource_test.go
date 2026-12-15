@@ -105,6 +105,7 @@ func settingImportIgnore(extra ...string) []string {
 		"igmp_snooping.",
 		"ips.",
 		"lcm.",
+		"locale.",
 		"mgmt.",
 		"magic_site_to_site_vpn.",
 		"network_optimization.",

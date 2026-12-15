@@ -218,6 +218,11 @@ type settingLcmModel struct {
 	TouchEvent  types.Bool  `tfsdk:"touch_event"`
 }
 
+// settingLocaleModel is the locale block, the site's time zone.
+type settingLocaleModel struct {
+	Timezone types.String `tfsdk:"timezone"`
+}
+
 type settingNetworkOptimizationModel struct {
 	Enabled types.Bool `tfsdk:"enabled"`
 }
@@ -325,6 +330,7 @@ type settingResourceModel struct {
 	Dpi                types.Object   `tfsdk:"dpi"`
 	FirmwareUpdate     types.Object   `tfsdk:"firmware_update"`
 	Lcm                types.Object   `tfsdk:"lcm"`
+	Locale             types.Object   `tfsdk:"locale"`
 	NetworkOpt         types.Object   `tfsdk:"network_optimization"`
 	Teleport           types.Object   `tfsdk:"teleport"`
 	MagicSiteToSiteVpn types.Object   `tfsdk:"magic_site_to_site_vpn"`
@@ -499,6 +505,9 @@ var (
 		"idle_timeout": types.Int64Type,
 		"sync":         types.BoolType,
 		"touch_event":  types.BoolType,
+	}
+	localeAttrTypes = map[string]attr.Type{
+		"timezone": types.StringType,
 	}
 	networkOptimizationAttrTypes = map[string]attr.Type{
 		"enabled": types.BoolType,
@@ -925,6 +934,21 @@ func (r *settingResource) Schema(
 						MarkdownDescription: "Whether touch events on the display are enabled.",
 						Optional:            true,
 						Computed:            true,
+					},
+				},
+			},
+			"locale": schema.SingleNestedAttribute{
+				MarkdownDescription: "Site locale settings.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
+				Attributes: map[string]schema.Attribute{
+					"timezone": schema.StringAttribute{
+						MarkdownDescription: "The site's time zone, as an IANA time zone name " +
+							"(e.g. `Europe/Berlin`).",
+						Required: true,
 					},
 				},
 			},
@@ -2854,6 +2878,18 @@ func (r *settingResource) Create(
 		}
 	}
 
+	if !data.Locale.IsNull() && !data.Locale.IsUnknown() {
+		var m settingLocaleModel
+		resp.Diagnostics.Append(data.Locale.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSetting(ctx, site, r.localeModelToSetting(&m)); err != nil {
+			resp.Diagnostics.AddError("Error Creating Locale Setting", err.Error())
+			return
+		}
+	}
+
 	if !data.NetworkOpt.IsNull() && !data.NetworkOpt.IsUnknown() {
 		var m settingNetworkOptimizationModel
 		resp.Diagnostics.Append(data.NetworkOpt.As(ctx, &m, basetypes.ObjectAsOptions{})...)
@@ -3321,6 +3357,19 @@ func (r *settingResource) Update(
 		}
 	}
 
+	if !config.Locale.IsNull() && !plan.Locale.IsNull() && !plan.Locale.IsUnknown() &&
+		settingSectionChanged(plan.Locale, state.Locale) {
+		var m settingLocaleModel
+		resp.Diagnostics.Append(plan.Locale.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSetting(ctx, site, r.localeModelToSetting(&m)); err != nil {
+			resp.Diagnostics.AddError("Error Updating Locale Setting", err.Error())
+			return
+		}
+	}
+
 	if !config.NetworkOpt.IsNull() && !plan.NetworkOpt.IsNull() && !plan.NetworkOpt.IsUnknown() &&
 		settingSectionChanged(plan.NetworkOpt, state.NetworkOpt) {
 		var m settingNetworkOptimizationModel
@@ -3736,6 +3785,7 @@ func (r *settingResource) readImportedSettings(
 		{&data.Dpi, (*settings.Dpi)(nil), dpiAttrTypes},
 		{&data.FirmwareUpdate, (*settings.SuperFwupdate)(nil), firmwareUpdateAttrTypes},
 		{&data.Lcm, (*settings.Lcm)(nil), lcmAttrTypes},
+		{&data.Locale, (*settings.Locale)(nil), localeAttrTypes},
 		{&data.NetworkOpt, (*settings.NetworkOptimization)(nil), networkOptimizationAttrTypes},
 		{&data.Teleport, (*settings.Teleport)(nil), teleportAttrTypes},
 		{&data.MagicSiteToSiteVpn, (*settings.MagicSiteToSiteVpn)(nil), magicSiteToSiteVpnAttrTypes},
@@ -3983,6 +4033,28 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.Lcm = types.ObjectNull(lcmAttrTypes)
+	}
+
+	if !data.Locale.IsNull() && !data.Locale.IsUnknown() {
+		_, s, err := ui.GetSetting[*settings.Locale](r.client.ApiClient, ctx, site)
+		if err != nil {
+			if !isNotFound(err) {
+				diags.AddError("Error Reading Locale Setting", err.Error())
+				return
+			}
+			// The controller stores no such setting: read the section as
+			// unset so the plan writes it again.
+			data.Locale = types.ObjectNull(localeAttrTypes)
+		} else {
+			objValue, d := types.ObjectValueFrom(ctx, localeAttrTypes, r.localeSettingToModel(s))
+			diags.Append(d...)
+			if diags.HasError() {
+				return
+			}
+			data.Locale = objValue
+		}
+	} else {
+		data.Locale = types.ObjectNull(localeAttrTypes)
 	}
 
 	// Network optimization settings
@@ -6188,6 +6260,14 @@ func (r *settingResource) lcmSettingToModel(s *settings.Lcm) settingLcmModel {
 		Sync:        types.BoolValue(s.Sync),
 		TouchEvent:  types.BoolValue(s.TouchEvent),
 	}
+}
+
+func (r *settingResource) localeModelToSetting(m *settingLocaleModel) *settings.Locale {
+	return &settings.Locale{Timezone: m.Timezone.ValueString()}
+}
+
+func (r *settingResource) localeSettingToModel(s *settings.Locale) settingLocaleModel {
+	return settingLocaleModel{Timezone: types.StringValue(s.Timezone)}
 }
 
 func (r *settingResource) networkOptimizationModelToSetting(
