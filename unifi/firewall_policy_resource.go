@@ -696,7 +696,7 @@ func (r *firewallPolicyResource) Schema(
 			},
 			"protocol": schema.StringAttribute{
 				MarkdownDescription: "The protocol to match: `all`, `tcp`, `udp`, `tcp_udp`, " +
-					"`icmp`, or `icmpv6`. Note: for `icmp`/`icmpv6` " +
+					"`icmp`, `icmpv6`, or `igmp`. Note: for `icmp`/`icmpv6` " +
 					"policies the controller rejects `create_allow_respond = true` " +
 					"(`FirewallPolicyCreateRespondTrafficPolicyNotAllowed`) — keep it " +
 					"`false` and add an explicit reverse policy if you need the reply. " +
@@ -705,7 +705,7 @@ func (r *firewallPolicyResource) Schema(
 				Optional: true,
 				Computed: true,
 				Validators: []validator.String{
-					stringvalidator.OneOf("all", "tcp", "udp", "tcp_udp", "icmp", "icmpv6"),
+					stringvalidator.OneOf("all", "tcp", "udp", "tcp_udp", "icmp", "icmpv6", "igmp"),
 				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
