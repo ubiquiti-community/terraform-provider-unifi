@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -210,6 +211,19 @@ type settingFirmwareUpdateModel struct {
 	ControllerChannel types.String `tfsdk:"controller_channel"`
 }
 
+// settingGuestPortalModel is the guest_portal block, stored by the controller
+// as the guest_access setting.
+type settingGuestPortalModel struct {
+	Enabled         types.Bool   `tfsdk:"enabled"`
+	Auth            types.String `tfsdk:"auth"`
+	Expire          types.String `tfsdk:"expire"`
+	ExpireNumber    types.Int64  `tfsdk:"expire_number"`
+	ExpireUnit      types.Int64  `tfsdk:"expire_unit"`
+	RedirectEnabled types.Bool   `tfsdk:"redirect_enabled"`
+	RedirectURL     types.String `tfsdk:"redirect_url"`
+	RedirectHTTPS   types.Bool   `tfsdk:"redirect_https"`
+}
+
 type settingLcmModel struct {
 	Enabled     types.Bool  `tfsdk:"enabled"`
 	Brightness  types.Int64 `tfsdk:"brightness"`
@@ -324,6 +338,7 @@ type settingResourceModel struct {
 	Country            types.Object   `tfsdk:"country"`
 	Dpi                types.Object   `tfsdk:"dpi"`
 	FirmwareUpdate     types.Object   `tfsdk:"firmware_update"`
+	GuestPortal        types.Object   `tfsdk:"guest_portal"`
 	Lcm                types.Object   `tfsdk:"lcm"`
 	NetworkOpt         types.Object   `tfsdk:"network_optimization"`
 	Teleport           types.Object   `tfsdk:"teleport"`
@@ -492,6 +507,16 @@ var (
 	firmwareUpdateAttrTypes = map[string]attr.Type{
 		"firmware_channel":   types.StringType,
 		"controller_channel": types.StringType,
+	}
+	guestPortalAttrTypes = map[string]attr.Type{
+		"enabled":          types.BoolType,
+		"auth":             types.StringType,
+		"expire":           types.StringType,
+		"expire_number":    types.Int64Type,
+		"expire_unit":      types.Int64Type,
+		"redirect_enabled": types.BoolType,
+		"redirect_url":     types.StringType,
+		"redirect_https":   types.BoolType,
 	}
 	lcmAttrTypes = map[string]attr.Type{
 		"enabled":      types.BoolType,
@@ -888,6 +913,86 @@ func (r *settingResource) Schema(
 						Validators: []validator.String{
 							stringvalidator.OneOf(firmwareChannels...),
 						},
+					},
+				},
+			},
+			"guest_portal": schema.SingleNestedAttribute{
+				MarkdownDescription: "Guest portal (hotspot) settings, stored by the controller as " +
+					"the `guest_access` setting: whether the portal is on, how guests " +
+					"authenticate, how long they stay authorized and where they land. Fields of " +
+					"that setting this block does not model (portal branding, the portal " +
+					"password, vouchers, payment gateways, social logins, RADIUS, pre- and " +
+					"post-authorization subnets) are left unchanged.",
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
+				Attributes: map[string]schema.Attribute{
+					"enabled": schema.BoolAttribute{
+						MarkdownDescription: "Whether the guest portal is enabled. Taken from the " +
+							"controller when not set.",
+						Optional: true,
+						Computed: true,
+					},
+					"auth": schema.StringAttribute{
+						MarkdownDescription: "How guests authenticate: `none` (no authentication), " +
+							"`hotspot` (the hotspot methods enabled on the controller, such as " +
+							"password, vouchers or payment) or `custom` (an external portal " +
+							"server). Taken from the controller when not set.",
+						Optional: true,
+						Computed: true,
+						Validators: []validator.String{
+							stringvalidator.OneOf("none", "hotspot", "custom"),
+						},
+					},
+					"expire": schema.StringAttribute{
+						MarkdownDescription: "How long a guest stays authorized: a number of " +
+							"minutes (e.g. `480`), or `custom` to use `expire_number` and " +
+							"`expire_unit`. Taken from the controller when not set.",
+						Optional: true,
+						Computed: true,
+						Validators: []validator.String{
+							stringvalidator.RegexMatches(
+								regexp.MustCompile(`^([1-9][0-9]*|custom)$`),
+								"must be a number of minutes or custom",
+							),
+						},
+					},
+					"expire_number": schema.Int64Attribute{
+						MarkdownDescription: "How long a guest stays authorized when `expire` is " +
+							"`custom`, counted in `expire_unit`. Taken from the controller when " +
+							"not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.Between(1, 1000000)},
+					},
+					"expire_unit": schema.Int64Attribute{
+						MarkdownDescription: "Unit of `expire_number`, in minutes: `1` (minutes), " +
+							"`60` (hours) or `1440` (days). Taken from the controller when not set.",
+						Optional:   true,
+						Computed:   true,
+						Validators: []validator.Int64{int64validator.OneOf(1, 60, 1440)},
+					},
+					"redirect_enabled": schema.BoolAttribute{
+						MarkdownDescription: "Whether guests are sent to `redirect_url` once " +
+							"authorized, instead of the page they first requested. Taken from " +
+							"the controller when not set.",
+						Optional: true,
+						Computed: true,
+					},
+					"redirect_url": schema.StringAttribute{
+						MarkdownDescription: "The URL guests are sent to once authorized when " +
+							"`redirect_enabled` is set. Taken from the controller when not set.",
+						Optional: true,
+						Computed: true,
+					},
+					"redirect_https": schema.BoolAttribute{
+						MarkdownDescription: "Whether guests' HTTPS requests, not only HTTP ones, " +
+							"are redirected to the portal before they authorize. Taken from the " +
+							"controller when not set.",
+						Optional: true,
+						Computed: true,
 					},
 				},
 			},
@@ -2841,6 +2946,18 @@ func (r *settingResource) Create(
 		}
 	}
 
+	if !data.GuestPortal.IsNull() && !data.GuestPortal.IsUnknown() {
+		var m settingGuestPortalModel
+		resp.Diagnostics.Append(data.GuestPortal.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeGuestPortal(ctx, site, &m); err != nil {
+			resp.Diagnostics.AddError("Error Creating Guest Portal Setting", err.Error())
+			return
+		}
+	}
+
 	if !data.Lcm.IsNull() && !data.Lcm.IsUnknown() {
 		var m settingLcmModel
 		resp.Diagnostics.Append(data.Lcm.As(ctx, &m, basetypes.ObjectAsOptions{})...)
@@ -3307,6 +3424,20 @@ func (r *settingResource) Update(
 		}
 	}
 
+	if !config.GuestPortal.IsNull() && !plan.GuestPortal.IsNull() &&
+		!plan.GuestPortal.IsUnknown() &&
+		settingSectionChanged(plan.GuestPortal, state.GuestPortal) {
+		var m settingGuestPortalModel
+		resp.Diagnostics.Append(plan.GuestPortal.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeGuestPortal(ctx, site, &m); err != nil {
+			resp.Diagnostics.AddError("Error Updating Guest Portal Setting", err.Error())
+			return
+		}
+	}
+
 	if !config.Lcm.IsNull() && !plan.Lcm.IsNull() && !plan.Lcm.IsUnknown() &&
 		settingSectionChanged(plan.Lcm, state.Lcm) {
 		var m settingLcmModel
@@ -3735,6 +3866,7 @@ func (r *settingResource) readImportedSettings(
 		{&data.Country, (*settings.Country)(nil), countryAttrTypes},
 		{&data.Dpi, (*settings.Dpi)(nil), dpiAttrTypes},
 		{&data.FirmwareUpdate, (*settings.SuperFwupdate)(nil), firmwareUpdateAttrTypes},
+		{&data.GuestPortal, (*settings.GuestAccess)(nil), guestPortalAttrTypes},
 		{&data.Lcm, (*settings.Lcm)(nil), lcmAttrTypes},
 		{&data.NetworkOpt, (*settings.NetworkOptimization)(nil), networkOptimizationAttrTypes},
 		{&data.Teleport, (*settings.Teleport)(nil), teleportAttrTypes},
@@ -3959,6 +4091,31 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.FirmwareUpdate = types.ObjectNull(firmwareUpdateAttrTypes)
+	}
+
+	// Guest portal settings (guest_access), read raw: see guestPortalSettingToModel.
+	if !data.GuestPortal.IsNull() && !data.GuestPortal.IsUnknown() {
+		raw, found, err := r.readRawSettingData(ctx, site, guestAccessSettingKey)
+		if err != nil {
+			diags.AddError("Error Reading Guest Portal Setting", err.Error())
+			return
+		}
+		if !found {
+			// The controller stores no such setting: read the section as
+			// unset so the plan writes it again.
+			data.GuestPortal = types.ObjectNull(guestPortalAttrTypes)
+		} else {
+			objValue, d := types.ObjectValueFrom(
+				ctx, guestPortalAttrTypes, guestPortalSettingToModel(raw),
+			)
+			diags.Append(d...)
+			if diags.HasError() {
+				return
+			}
+			data.GuestPortal = objValue
+		}
+	} else {
+		data.GuestPortal = types.ObjectNull(guestPortalAttrTypes)
 	}
 
 	// LCM settings
@@ -6146,6 +6303,110 @@ func (r *settingResource) firmwareUpdateSettingToModel(
 	return settingFirmwareUpdateModel{
 		FirmwareChannel:   util.StringValueOrNull(s.FirmwareChannel),
 		ControllerChannel: util.StringValueOrNull(s.ControllerChannel),
+	}
+}
+
+const guestAccessSettingKey = "guest_access"
+
+// writeGuestPortal writes the configured guest_portal leaves that differ from
+// the stored guest_access setting. Only the keys this block models are ever
+// sent, so the fields it does not model (plain bools, lists, and secrets such
+// as x_password) are left as stored.
+func (r *settingResource) writeGuestPortal(
+	ctx context.Context,
+	site string,
+	m *settingGuestPortalModel,
+) error {
+	data := guestPortalModelToSetting(m)
+	if len(data) == 0 {
+		return nil
+	}
+	stored, err := r.storedSetting(ctx, site, guestAccessSettingKey)
+	if err != nil {
+		return err
+	}
+	changed, err := rawSettingChanges(stored, data)
+	if err != nil || len(changed) == 0 {
+		return err
+	}
+	return r.client.UpdateSetting(ctx, site, &settings.RawSetting{
+		BaseSetting: settings.BaseSetting{Key: guestAccessSettingKey},
+		Data:        changed,
+	})
+}
+
+// guestPortalModelToSetting returns the guest_access keys of the leaves set
+// in m.
+func guestPortalModelToSetting(m *settingGuestPortalModel) map[string]any {
+	data := map[string]any{}
+	for key, v := range map[string]attr.Value{
+		"portal_enabled":   m.Enabled,
+		"auth":             m.Auth,
+		"expire":           m.Expire,
+		"expire_number":    m.ExpireNumber,
+		"expire_unit":      m.ExpireUnit,
+		"redirect_enabled": m.RedirectEnabled,
+		"redirect_url":     m.RedirectURL,
+		"redirect_https":   m.RedirectHTTPS,
+	} {
+		if v.IsNull() || v.IsUnknown() {
+			continue
+		}
+		switch t := v.(type) {
+		case types.Bool:
+			data[key] = t.ValueBool()
+		case types.String:
+			data[key] = t.ValueString()
+		case types.Int64:
+			data[key] = t.ValueInt64()
+		}
+	}
+	// The controller stores a number of minutes in expire as a number.
+	if s, ok := data["expire"].(string); ok {
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			data["expire"] = n
+		}
+	}
+	return data
+}
+
+// guestPortalSettingToModel maps the raw guest_access setting. It is read raw
+// because go-unifi types expire as a string while the controller stores a
+// number of minutes there, which settings.GuestAccess fails to decode.
+func guestPortalSettingToModel(raw map[string]any) settingGuestPortalModel {
+	boolean := func(k string) types.Bool {
+		v, _ := raw[k].(bool)
+		return types.BoolValue(v)
+	}
+	str := func(k string) types.String {
+		switch v := raw[k].(type) {
+		case string:
+			return types.StringValue(v)
+		case float64:
+			return types.StringValue(strconv.FormatFloat(v, 'f', -1, 64))
+		}
+		return types.StringNull()
+	}
+	number := func(k string) types.Int64 {
+		switch v := raw[k].(type) {
+		case float64:
+			return types.Int64Value(int64(v))
+		case string:
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				return types.Int64Value(n)
+			}
+		}
+		return types.Int64Null()
+	}
+	return settingGuestPortalModel{
+		Enabled:         boolean("portal_enabled"),
+		Auth:            str("auth"),
+		Expire:          str("expire"),
+		ExpireNumber:    number("expire_number"),
+		ExpireUnit:      number("expire_unit"),
+		RedirectEnabled: boolean("redirect_enabled"),
+		RedirectURL:     str("redirect_url"),
+		RedirectHTTPS:   boolean("redirect_https"),
 	}
 }
 

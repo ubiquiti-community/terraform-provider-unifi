@@ -217,6 +217,7 @@ resource "unifi_setting" "etherlighting" {
 - `etherlighting` (Attributes) Site-wide Etherlighting colors for switches with per-port LED lighting. Switches in `speed` mode color each port by its link speed, those in `network` mode by its network; set the mode per switch with `unifi_device`'s `etherlighting` block. Each list replaces the controller's list when set and is left untouched when omitted. (see [below for nested schema](#nestedatt--etherlighting))
 - `firmware_update` (Attributes) Release channels for updates (Settings > Control Plane > Updates). `mgmt.auto_upgrade` controls whether device firmware is installed automatically; this block controls which channel it comes from. (see [below for nested schema](#nestedatt--firmware_update))
 - `global_switch` (Attributes) Site-wide switch settings (Settings > Networks > Global Switch Settings). On current controllers jumbo frames are only honored here, not via `unifi_device.jumboframe_enabled`. Options not exposed by this block are preserved across updates. (see [below for nested schema](#nestedatt--global_switch))
+- `guest_portal` (Attributes) Guest portal (hotspot) settings, stored by the controller as the `guest_access` setting: whether the portal is on, how guests authenticate, how long they stay authorized and where they land. Fields of that setting this block does not model (portal branding, the portal password, vouchers, payment gateways, social logins, RADIUS, pre- and post-authorization subnets) are left unchanged. (see [below for nested schema](#nestedatt--guest_portal))
 - `igmp_snooping` (Attributes) Site-level IGMP snooping setting. On UniFi Network 10.3.x+ the effective IGMP snooping toggle lives here rather than on each network. Advanced querier/flood options configured in the UI are preserved across updates. (see [below for nested schema](#nestedatt--igmp_snooping))
 - `ips` (Attributes) Intrusion Prevention System (IPS/IDS) and threat management settings. Basic IDS/IPS uses the built-in Emerging Threats ruleset and is free. A UniFi CyberSecure subscription adds enhanced threat intelligence from Proofpoint and Cloudflare on top of the base ruleset. (see [below for nested schema](#nestedatt--ips))
 - `lcm` (Attributes) LCD/display (LCM) settings for devices with a screen. (see [below for nested schema](#nestedatt--lcm))
@@ -346,6 +347,21 @@ Optional:
 - `dot1x_portctrl_enabled` (Boolean) Enable 802.1X port control.
 - `jumboframe_enabled` (Boolean) Enable jumbo frames on all switches.
 - `stp_version` (String) Spanning Tree Protocol mode for all switches: `stp`, `rstp`, or `disabled`.
+
+
+<a id="nestedatt--guest_portal"></a>
+### Nested Schema for `guest_portal`
+
+Optional:
+
+- `auth` (String) How guests authenticate: `none` (no authentication), `hotspot` (the hotspot methods enabled on the controller, such as password, vouchers or payment) or `custom` (an external portal server). Taken from the controller when not set.
+- `enabled` (Boolean) Whether the guest portal is enabled. Taken from the controller when not set.
+- `expire` (String) How long a guest stays authorized: a number of minutes (e.g. `480`), or `custom` to use `expire_number` and `expire_unit`. Taken from the controller when not set.
+- `expire_number` (Number) How long a guest stays authorized when `expire` is `custom`, counted in `expire_unit`. Taken from the controller when not set.
+- `expire_unit` (Number) Unit of `expire_number`, in minutes: `1` (minutes), `60` (hours) or `1440` (days). Taken from the controller when not set.
+- `redirect_enabled` (Boolean) Whether guests are sent to `redirect_url` once authorized, instead of the page they first requested. Taken from the controller when not set.
+- `redirect_https` (Boolean) Whether guests' HTTPS requests, not only HTTP ones, are redirected to the portal before they authorize. Taken from the controller when not set.
+- `redirect_url` (String) The URL guests are sent to once authorized when `redirect_enabled` is set. Taken from the controller when not set.
 
 
 <a id="nestedatt--igmp_snooping"></a>
