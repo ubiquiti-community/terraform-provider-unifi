@@ -107,6 +107,7 @@ func settingImportIgnore(extra ...string) []string {
 		"lcm.",
 		"mgmt.",
 		"magic_site_to_site_vpn.",
+		"netflow.",
 		"network_optimization.",
 		"ntp.",
 		"syslog.",

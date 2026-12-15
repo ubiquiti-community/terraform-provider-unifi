@@ -223,6 +223,7 @@ resource "unifi_setting" "etherlighting" {
 - `magic_site_to_site_vpn` (Attributes) Site Magic, the site-to-site VPN between gateways of the same UI account. This is the gateway's switch only: the tunnels themselves are set up in Site Manager. The gateway's WireGuard keys in the same setting are never written. (see [below for nested schema](#nestedatt--magic_site_to_site_vpn))
 - `mdns` (Attributes) Multicast DNS (Settings > Networks > Multicast DNS): which networks mDNS is reflected between, and which services. Options not exposed by this block are preserved across updates. (see [below for nested schema](#nestedatt--mdns))
 - `mgmt` (Attributes) Management settings. (see [below for nested schema](#nestedatt--mgmt))
+- `netflow` (Attributes) NetFlow (IPFIX) export (Settings > CyberSecure > Traffic Logging): the gateway sends flow records of the selected networks to a collector. Using NetFlow has an impact on performance. Attributes not set are taken from the controller. (see [below for nested schema](#nestedatt--netflow))
 - `network_optimization` (Attributes) Automated network optimization settings. (see [below for nested schema](#nestedatt--network_optimization))
 - `ntp` (Attributes) NTP (time server) settings. (see [below for nested schema](#nestedatt--ntp))
 - `radio_ai` (Attributes) Channel AI, the nightly channel optimization (Settings > WiFi > Channel AI). On its schedule the optimizer rewrites the channel of every radio in the bands listed in `radios`, overriding a channel set on the device, so leaving a band out of `radios` is how its channel is pinned while the others stay optimized. Only the attributes set in config are written; the others keep their controller values. (see [below for nested schema](#nestedatt--radio_ai))
@@ -518,6 +519,24 @@ Optional:
 - `key` (String) Public SSH key.
 
 
+
+
+<a id="nestedatt--netflow"></a>
+### Nested Schema for `netflow`
+
+Optional:
+
+- `auto_engine_id_enabled` (Boolean) Let the gateway choose the engine ID, which helps the collector tell multiple exporters apart. When `false`, `engine_id` is used.
+- `enabled` (Boolean) Whether flow records are exported. The controller then requires `server` and at least one network in `network_ids`.
+- `engine_id` (Number) Engine ID used when `auto_engine_id_enabled` is `false`.
+- `export_frequency` (Number) Timeout rate in minutes (1-60): how often templates are resent.
+- `network_ids` (List of String) IDs of the networks whose traffic is exported. To stop exporting, set `enabled = false` rather than emptying the list.
+- `port` (Number) Collector port (1024-65535).
+- `refresh_rate` (Number) Refresh rate in packets: how often the templates describing the data format are sent.
+- `sampling_mode` (String) Which flows are sent to the collector: `off` (all), `hash` (selected by hash, which can reduce resource usage), `random` or `deterministic` (one per `sampling_rate` interval).
+- `sampling_rate` (Number) Sampling rate (2-16383): a rate of 100 selects one flow in every 100. Not used when `sampling_mode` is `off`.
+- `server` (String) Collector address: an IPv4 or IPv6 address or a hostname.
+- `version` (Number) NetFlow version: `5`, `9` or `10` (IPFIX). Version 5 does not support IPv6.
 
 
 <a id="nestedatt--network_optimization"></a>
