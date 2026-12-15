@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
@@ -725,6 +726,86 @@ func TestFirewallPolicyConnectionStatesSettable(t *testing.T) {
 		if !attr.IsComputed() {
 			t.Errorf("%q must stay Computed (round-trip), got Computed=false", key)
 		}
+	}
+}
+
+// TestFirewallPolicyICMPTypenameSettable: icmp.typename and icmp.v6_typename
+// are settable, accept the controller's enum names and reach the API payload.
+func TestFirewallPolicyICMPTypenameSettable(t *testing.T) {
+	ctx := context.Background()
+	r := &firewallPolicyResource{}
+	resp := &fwresource.SchemaResponse{}
+	r.Schema(ctx, fwresource.SchemaRequest{}, resp)
+
+	icmpAttr, ok := resp.Schema.Attributes["icmp"].(schema.SingleNestedAttribute)
+	if !ok {
+		t.Fatalf(
+			"icmp attribute type = %T, want schema.SingleNestedAttribute",
+			resp.Schema.Attributes["icmp"],
+		)
+	}
+	if !icmpAttr.IsOptional() || !icmpAttr.IsComputed() {
+		t.Error("icmp must be Optional and Computed")
+	}
+
+	for key, tc := range map[string]struct{ ok, bad string }{
+		"typename":    {"ECHO_REQUEST", "echo-request"},
+		"v6_typename": {"NEIGHBOR_SOLICITATION", "neighbor-solicitation"},
+	} {
+		a, ok := icmpAttr.Attributes[key].(schema.StringAttribute)
+		if !ok {
+			t.Fatalf(
+				"icmp.%s type = %T, want schema.StringAttribute",
+				key,
+				icmpAttr.Attributes[key],
+			)
+		}
+		if !a.IsOptional() || !a.IsComputed() {
+			t.Errorf("icmp.%s must be Optional and Computed", key)
+		}
+		for value, wantErr := range map[string]bool{"ANY": false, tc.ok: false, tc.bad: true} {
+			vresp := &validator.StringResponse{}
+			for _, v := range a.Validators {
+				v.ValidateString(
+					ctx,
+					validator.StringRequest{ConfigValue: types.StringValue(value)},
+					vresp,
+				)
+			}
+			if got := vresp.Diagnostics.HasError(); got != wantErr {
+				t.Errorf("icmp.%s = %q: error = %v, want %v", key, value, got, wantErr)
+			}
+		}
+	}
+
+	icmp, diags := types.ObjectValue(
+		firewallPolicyICMPModel{}.AttributeTypes(),
+		map[string]attr.Value{
+			"typename":    types.StringUnknown(),
+			"v6_typename": types.StringValue("NEIGHBOR_SOLICITATION"),
+		},
+	)
+	if diags.HasError() {
+		t.Fatalf("icmp object: %v", diags)
+	}
+	var model firewallPolicyModel
+	if d := firewallPolicyToModel(ctx, &unifi.FirewallPolicy{
+		Protocol:    "icmpv6",
+		Source:      &unifi.FirewallPolicySource{ZoneID: "z1", MatchingTarget: "ANY"},
+		Destination: &unifi.FirewallPolicyDestination{ZoneID: "z2", MatchingTarget: "ANY"},
+	}, &model); d.HasError() {
+		t.Fatalf("firewallPolicyToModel: %v", d)
+	}
+	model.ICMP = icmp
+	out, diags := modelToFirewallPolicy(ctx, model)
+	if diags.HasError() {
+		t.Fatalf("modelToFirewallPolicy: %v", diags)
+	}
+	if out.ICMPV6Typename != "NEIGHBOR_SOLICITATION" {
+		t.Errorf("PUT ICMPV6Typename = %q, want NEIGHBOR_SOLICITATION", out.ICMPV6Typename)
+	}
+	if out.ICMPTypename != "" {
+		t.Errorf("PUT ICMPTypename = %q, want unset for an unknown plan value", out.ICMPTypename)
 	}
 }
 

@@ -148,6 +148,57 @@ func TestAccFirewallPolicy_import(t *testing.T) {
 	})
 }
 
+// TestAccFirewallPolicy_icmpv6Typename sets an ICMPv6 type, changes it and
+// checks both read back without a diff.
+func TestAccFirewallPolicy_icmpv6Typename(t *testing.T) {
+	if os.Getenv("UNIFI_SKIP_CONTAINER") == "" {
+		t.Skip(
+			"firewall policies require a real zone-based firewall controller; " +
+				"set UNIFI_SKIP_CONTAINER to run",
+		)
+	}
+
+	name := acctest.RandomWithPrefix("tf-acc-firewall-icmpv6")
+	const resourceName = "unifi_firewall_policy.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() {
+			preCheck(t)
+			testAccFirewallZonePreCheck(t)
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccFirewallPolicyCheckDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccFirewallPolicyICMPv6Config(name, "NEIGHBOR_SOLICITATION"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						resourceName,
+						"icmp.v6_typename",
+						"NEIGHBOR_SOLICITATION",
+					),
+					resource.TestCheckResourceAttrSet(resourceName, "icmp.typename"),
+				),
+			},
+			{
+				Config: testAccFirewallPolicyICMPv6Config(name, "ROUTER_SOLICITATION"),
+				Check: resource.TestCheckResourceAttr(
+					resourceName, "icmp.v6_typename", "ROUTER_SOLICITATION",
+				),
+			},
+			{
+				Config:   testAccFirewallPolicyICMPv6Config(name, "ROUTER_SOLICITATION"),
+				PlanOnly: true,
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
 func testAccSetFirewallPolicySchedule(resourceName string) resource.TestCheckFunc {
 	return func(state *terraform.State) error {
 		rs, ok := state.RootModule().Resources[resourceName]
@@ -250,4 +301,40 @@ resource "unifi_firewall_policy" "test" {
   }
 }
 `, name, description)
+}
+
+func testAccFirewallPolicyICMPv6Config(name, v6Typename string) string {
+	return fmt.Sprintf(`
+resource "unifi_firewall_zone" "source" {
+  name        = %[1]q
+  network_ids = []
+}
+
+resource "unifi_firewall_zone" "destination" {
+  name        = "%[1]s-destination"
+  network_ids = []
+}
+
+resource "unifi_firewall_policy" "test" {
+  name       = %[1]q
+  action     = "ALLOW"
+  protocol   = "icmpv6"
+  ip_version = "IPV6"
+  enabled    = false
+
+  icmp = {
+    v6_typename = %[2]q
+  }
+
+  source = {
+    zone_id         = unifi_firewall_zone.source.id
+    matching_target = "ANY"
+  }
+
+  destination = {
+    zone_id         = unifi_firewall_zone.destination.id
+    matching_target = "ANY"
+  }
+}
+`, name, v6Typename)
 }
