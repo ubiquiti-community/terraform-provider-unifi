@@ -2,12 +2,12 @@
 page_title: Firewall Group (Resource)
 subcategory: ""
 description: |-
-  unifi_firewall_group manages groups of addresses or ports for use in firewall rules (unifi_firewall_rule).
+  unifi_firewall_group manages groups of addresses, ports or domain names for use in firewall rules (unifi_firewall_rule) and policies.
 ---
 
 # Firewall Group (Resource)
 
-`unifi_firewall_group` manages groups of addresses or ports for use in firewall rules (`unifi_firewall_rule`).
+`unifi_firewall_group` manages groups of addresses, ports or domain names for use in firewall rules (`unifi_firewall_rule`) and policies.
 
 ## Example Usage
 
@@ -15,7 +15,7 @@ description: |-
 # unifi_firewall_group manages reusable groups of addresses or ports that can be
 # referenced from firewall rules (unifi_firewall_rule) and port forwards.
 #
-# The "type" attribute must be one of: address-group, port-group, ipv6-address-group.
+# The "type" attribute must be one of: address-group, port-group, ipv6-address-group, domain-group.
 
 # An address-group of IPv4 hosts/subnets, e.g. trusted admin workstations.
 resource "unifi_firewall_group" "admin_hosts" {
@@ -52,6 +52,17 @@ resource "unifi_firewall_group" "ipv6_servers" {
   ]
 }
 
+# A domain-group of hostnames.
+resource "unifi_firewall_group" "ota_domains" {
+  name = "ota-domains"
+  type = "domain-group"
+
+  members = [
+    "updates.example.com",
+    "downloads.example.com",
+  ]
+}
+
 # Example: reference the groups above from a firewall rule. The destination
 # address group and destination port group are matched together.
 #
@@ -77,9 +88,9 @@ resource "unifi_firewall_group" "ipv6_servers" {
 
 ### Required
 
-- `members` (Set of String) The members of the firewall group.
+- `members` (Set of String) The members of the firewall group. For `domain-group` the controller accepts only plain hostnames such as `example.com`, at least one and without duplicates; it rejects empty lists, wildcards and IP addresses.
 - `name` (String) The name of the firewall group.
-- `type` (String) The type of the firewall group. Must be one of: `address-group`, `port-group`, or `ipv6-address-group`.
+- `type` (String) The type of the firewall group. Must be one of: `address-group`, `port-group`, `ipv6-address-group`, or `domain-group` (hostnames such as `example.com`; needs a controller that supports domain groups, UniFi Network 10.5 or later, as older ones reject it).
 
 ### Optional
 

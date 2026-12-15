@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_firewall_group`: `type = "domain-group"` is now accepted.** The controller keeps domain groups in the same collection as address and port groups; the type validator rejected them, so a console-made domain group could not be declared or imported. It needs a controller that supports domain groups (UniFi Network 10.5 or later; 10.0 rejects the type). Policy references (`web_group_id`) are separate work. (#817)'
+time: 2026-12-13T11:52:27.886106+08:00
