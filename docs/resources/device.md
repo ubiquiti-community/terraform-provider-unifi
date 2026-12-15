@@ -149,6 +149,7 @@ resource "unifi_device" "usw_pro_max_24_poe" {
 ### Read-Only
 
 - `adopted` (Boolean) Whether the device is adopted.
+- `ethernet_overrides` (Attributes List) Port role assignments of a gateway, as reported by the controller: which physical interface is a LAN, WAN or management port. Read-only: the provider never changes them. Reassigning a gateway's port roles can cut its WAN or LAN connection and lock you out of the network, so change them in the UniFi UI with local access to the gateway. Null on devices that report none (switches and access points). (see [below for nested schema](#nestedatt--ethernet_overrides))
 - `id` (String) The ID of the device.
 - `model` (String) Device model.
 - `state` (Number) Device state.
@@ -448,3 +449,13 @@ Optional:
 - `delete` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 - `read` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Read operations occur during any refresh or planning operation when refresh is enabled.
 - `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+
+
+<a id="nestedatt--ethernet_overrides"></a>
+### Nested Schema for `ethernet_overrides`
+
+Read-Only:
+
+- `disabled` (Boolean) Whether the port is disabled.
+- `ifname` (String) Interface name, e.g. `eth0`.
+- `networkgroup` (String) Role of the port: `LAN`, `LAN2`-`LAN8`, `WAN`, `WAN2`-`WAN9` or `MGMT`.
