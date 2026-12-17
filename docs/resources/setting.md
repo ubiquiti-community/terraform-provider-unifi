@@ -214,6 +214,7 @@ resource "unifi_setting" "etherlighting" {
 - `country` (Attributes) Regulatory country settings. (see [below for nested schema](#nestedatt--country))
 - `doh` (Attributes) Encrypted DNS (DNS-over-HTTPS) settings. (see [below for nested schema](#nestedatt--doh))
 - `dpi` (Attributes) Deep Packet Inspection (DPI) settings. (see [below for nested schema](#nestedatt--dpi))
+- `email` (Attributes) How the console sends email such as alerts and invitations (Settings > Control Plane > Email Services). This is console-wide: every `unifi_setting` that sets it writes the same setting. (see [below for nested schema](#nestedatt--email))
 - `etherlighting` (Attributes) Site-wide Etherlighting colors for switches with per-port LED lighting. Switches in `speed` mode color each port by its link speed, those in `network` mode by its network; set the mode per switch with `unifi_device`'s `etherlighting` block. Each list replaces the controller's list when set and is left untouched when omitted. (see [below for nested schema](#nestedatt--etherlighting))
 - `firmware_update` (Attributes) Release channels for updates (Settings > Control Plane > Updates). `mgmt.auto_upgrade` controls whether device firmware is installed automatically; this block controls which channel it comes from. (see [below for nested schema](#nestedatt--firmware_update))
 - `global_switch` (Attributes) Site-wide switch settings (Settings > Networks > Global Switch Settings). On current controllers jumbo frames are only honored here, not via `unifi_device.jumboframe_enabled`. Options not exposed by this block are preserved across updates. (see [below for nested schema](#nestedatt--global_switch))
@@ -298,6 +299,14 @@ Optional:
 
 - `enabled` (Boolean) Whether DPI is enabled. Taken from the controller when not set, so declaring the `dpi` block for one attribute no longer turns deep packet inspection off (#544).
 - `fingerprinting_enabled` (Boolean) Whether device fingerprinting is enabled.
+
+
+<a id="nestedatt--email"></a>
+### Nested Schema for `email`
+
+Optional:
+
+- `provider` (String) `cloud` (UniFi cloud), `smtp` (a custom SMTP server, configured on the controller) or `disabled`. Taken from the controller when not set.
 
 
 <a id="nestedatt--etherlighting"></a>

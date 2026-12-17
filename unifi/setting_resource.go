@@ -203,6 +203,12 @@ type settingDpiModel struct {
 	FingerprintingEnabled types.Bool `tfsdk:"fingerprinting_enabled"`
 }
 
+// settingEmailModel is the email block, stored by the controller as the
+// super_mail setting.
+type settingEmailModel struct {
+	Provider types.String `tfsdk:"provider"`
+}
+
 // settingFirmwareUpdateModel is the firmware_update block, stored by the
 // controller as the super_fwupdate setting.
 type settingFirmwareUpdateModel struct {
@@ -323,6 +329,7 @@ type settingResourceModel struct {
 	AutoSpeedtest      types.Object   `tfsdk:"auto_speedtest"`
 	Country            types.Object   `tfsdk:"country"`
 	Dpi                types.Object   `tfsdk:"dpi"`
+	Email              types.Object   `tfsdk:"email"`
 	FirmwareUpdate     types.Object   `tfsdk:"firmware_update"`
 	Lcm                types.Object   `tfsdk:"lcm"`
 	NetworkOpt         types.Object   `tfsdk:"network_optimization"`
@@ -488,6 +495,9 @@ var (
 	dpiAttrTypes = map[string]attr.Type{
 		"enabled":                types.BoolType,
 		"fingerprinting_enabled": types.BoolType,
+	}
+	emailAttrTypes = map[string]attr.Type{
+		"provider": types.StringType,
 	}
 	firmwareUpdateAttrTypes = map[string]attr.Type{
 		"firmware_channel":   types.StringType,
@@ -854,6 +864,28 @@ func (r *settingResource) Schema(
 						MarkdownDescription: "Whether device fingerprinting is enabled.",
 						Optional:            true,
 						Computed:            true,
+					},
+				},
+			},
+			"email": schema.SingleNestedAttribute{
+				MarkdownDescription: "How the console sends email such as alerts and " +
+					"invitations (Settings > Control Plane > Email Services). This is " +
+					"console-wide: every `unifi_setting` that sets it writes the same setting.",
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.Object{
+					objectplanmodifier.UseStateForUnknown(),
+				},
+				Attributes: map[string]schema.Attribute{
+					"provider": schema.StringAttribute{
+						MarkdownDescription: "`cloud` (UniFi cloud), `smtp` (a custom SMTP " +
+							"server, configured on the controller) or `disabled`. Taken from " +
+							"the controller when not set.",
+						Optional: true,
+						Computed: true,
+						Validators: []validator.String{
+							stringvalidator.OneOf(emailProviders...),
+						},
 					},
 				},
 			},
@@ -2829,6 +2861,18 @@ func (r *settingResource) Create(
 		}
 	}
 
+	if !data.Email.IsNull() && !data.Email.IsUnknown() {
+		var m settingEmailModel
+		resp.Diagnostics.Append(data.Email.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSetting(ctx, site, r.emailModelToSetting(&m)); err != nil {
+			resp.Diagnostics.AddError("Error Creating Email Setting", err.Error())
+			return
+		}
+	}
+
 	if !data.FirmwareUpdate.IsNull() && !data.FirmwareUpdate.IsUnknown() {
 		var m settingFirmwareUpdateModel
 		resp.Diagnostics.Append(data.FirmwareUpdate.As(ctx, &m, basetypes.ObjectAsOptions{})...)
@@ -3293,6 +3337,19 @@ func (r *settingResource) Update(
 		}
 	}
 
+	if !config.Email.IsNull() && !plan.Email.IsNull() && !plan.Email.IsUnknown() &&
+		settingSectionChanged(plan.Email, state.Email) {
+		var m settingEmailModel
+		resp.Diagnostics.Append(plan.Email.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.writeSetting(ctx, site, r.emailModelToSetting(&m)); err != nil {
+			resp.Diagnostics.AddError("Error Updating Email Setting", err.Error())
+			return
+		}
+	}
+
 	if !config.FirmwareUpdate.IsNull() && !plan.FirmwareUpdate.IsNull() &&
 		!plan.FirmwareUpdate.IsUnknown() &&
 		settingSectionChanged(plan.FirmwareUpdate, state.FirmwareUpdate) {
@@ -3734,6 +3791,7 @@ func (r *settingResource) readImportedSettings(
 		{&data.AutoSpeedtest, (*settings.AutoSpeedtest)(nil), autoSpeedtestAttrTypes},
 		{&data.Country, (*settings.Country)(nil), countryAttrTypes},
 		{&data.Dpi, (*settings.Dpi)(nil), dpiAttrTypes},
+		{&data.Email, (*settings.SuperMail)(nil), emailAttrTypes},
 		{&data.FirmwareUpdate, (*settings.SuperFwupdate)(nil), firmwareUpdateAttrTypes},
 		{&data.Lcm, (*settings.Lcm)(nil), lcmAttrTypes},
 		{&data.NetworkOpt, (*settings.NetworkOptimization)(nil), networkOptimizationAttrTypes},
@@ -3934,6 +3992,29 @@ func (r *settingResource) readSettings(
 		}
 	} else {
 		data.Dpi = types.ObjectNull(dpiAttrTypes)
+	}
+
+	// Email provider (super_mail)
+	if !data.Email.IsNull() && !data.Email.IsUnknown() {
+		_, s, err := ui.GetSetting[*settings.SuperMail](r.client.ApiClient, ctx, site)
+		if err != nil {
+			if !isNotFound(err) {
+				diags.AddError("Error Reading Email Setting", err.Error())
+				return
+			}
+			// The controller stores no such setting: read the section as
+			// unset so the plan writes it again.
+			data.Email = types.ObjectNull(emailAttrTypes)
+		} else {
+			objValue, d := types.ObjectValueFrom(ctx, emailAttrTypes, r.emailSettingToModel(s))
+			diags.Append(d...)
+			if diags.HasError() {
+				return
+			}
+			data.Email = objValue
+		}
+	} else {
+		data.Email = types.ObjectNull(emailAttrTypes)
 	}
 
 	// Firmware update channels (super_fwupdate)
@@ -6102,6 +6183,22 @@ func (r *settingResource) countryModelToSetting(m *settingCountryModel) *setting
 
 func (r *settingResource) countrySettingToModel(s *settings.Country) settingCountryModel {
 	return settingCountryModel{Code: types.Int64PointerValue(s.Code)}
+}
+
+// emailProviders are the providers super_mail accepts.
+var emailProviders = []string{"cloud", "smtp", "disabled"}
+
+func (r *settingResource) emailModelToSetting(m *settingEmailModel) *settings.SuperMail {
+	setting := &settings.SuperMail{}
+	// An unset provider is left out of the request, so the stored one stays.
+	if !m.Provider.IsNull() && !m.Provider.IsUnknown() {
+		setting.Provider = m.Provider.ValueString()
+	}
+	return setting
+}
+
+func (r *settingResource) emailSettingToModel(s *settings.SuperMail) settingEmailModel {
+	return settingEmailModel{Provider: util.StringValueOrNull(s.Provider)}
 }
 
 // firmwareChannels are the release channels super_fwupdate accepts.
