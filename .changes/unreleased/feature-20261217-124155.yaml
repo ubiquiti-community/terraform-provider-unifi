@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_setting`: manage the email provider with `email.provider`.** The console-wide `super_mail` setting had no attribute, so the provider (`cloud`, `smtp` or `disabled`) could be neither managed nor imported. An unset provider is left as the controller has it; the SMTP server settings are not modelled.'
+time: 2026-12-17T12:41:55.091512091Z
