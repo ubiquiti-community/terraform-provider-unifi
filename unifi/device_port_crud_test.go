@@ -10,10 +10,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework-nettypes/hwtypes"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/ubiquiti-community/go-unifi/unifi"
 )
 
@@ -31,6 +34,7 @@ const (
 // that excludes its native network and drops tagged_networkconf_ids.
 type fakeSwitch struct {
 	mu        sync.Mutex
+	url       string
 	device    map[string]any
 	networks  []any
 	network11 bool
@@ -127,6 +131,7 @@ func newFakeSwitch(t *testing.T, overrides ...map[string]any) (*fakeSwitch, *Cli
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	f.url = srv.URL
 	apiClient, err := unifi.New(context.Background(), &unifi.Config{
 		BaseURL: srv.URL, Username: "admin", Password: "admin",
 	})
@@ -344,6 +349,285 @@ func TestDevicePortUpdate(t *testing.T) {
 	if got := devicePortStateAttr(t, resp.State, "name").ValueString(); got != "new" {
 		t.Errorf("name = %q", got)
 	}
+	var identity devicePortIdentityModel
+	if d := resp.Identity.Get(context.Background(), &identity); d.HasError() {
+		t.Fatalf("identity: %v", d)
+	}
+	if identity.DeviceMAC.ValueString() != fakeSwitchMAC ||
+		identity.Index.ValueInt64() != 2 || identity.Site.ValueString() != "default" {
+		t.Errorf("identity = %+v, want %s/2 on default", identity, fakeSwitchMAC)
+	}
+}
+
+// TestDevicePortUpdate_Identity covers issue #807: an in-place update must
+// return a resource identity when none was provided in the request (such as
+// OpenTofu 1.11 or pre-identity states), while preserving any incoming
+// identity unchanged so framework immutability checks pass.
+func TestDevicePortUpdate_Identity(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("derives normalised identity when incoming identity is absent", func(t *testing.T) {
+		_, client := newFakeSwitch(t, map[string]any{"port_idx": 2, "name": "old"})
+		r := &devicePortResource{client: client}
+		s := resourceSchema(t, r)
+		prior := map[string]any{
+			"id":         fakeSwitchMAC + "/2",
+			"site":       "default",
+			"device_mac": strings.ToUpper(strings.ReplaceAll(fakeSwitchMAC, ":", "-")),
+			"index":      int64(2),
+			"name":       "old",
+		}
+		planned := map[string]any{}
+		for k, v := range prior {
+			planned[k] = v
+		}
+		planned["name"] = "new"
+
+		resp := &fwresource.UpdateResponse{State: tfState(t, s, prior), Identity: tfIdentity(t, r)}
+		r.Update(ctx, fwresource.UpdateRequest{
+			Plan:     tfPlan(t, s, planned),
+			Config:   tfConfig(t, s, planned),
+			State:    tfState(t, s, prior),
+			Identity: tfIdentity(t, r), // null incoming identity
+		}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("Update: %v", resp.Diagnostics)
+		}
+
+		var got devicePortIdentityModel
+		if d := resp.Identity.Get(ctx, &got); d.HasError() {
+			t.Fatalf("identity: %v", d)
+		}
+		if got.DeviceMAC.ValueString() != fakeSwitchMAC ||
+			got.Index.ValueInt64() != 2 || got.Site.ValueString() != "default" {
+			t.Errorf("identity = %+v, want %s/2 on default", got, fakeSwitchMAC)
+		}
+	})
+
+	t.Run("preserves incoming identity unchanged", func(t *testing.T) {
+		_, client := newFakeSwitch(t, map[string]any{"port_idx": 2, "name": "old"})
+		r := &devicePortResource{client: client}
+		s := resourceSchema(t, r)
+		prior := map[string]any{
+			"id":         fakeSwitchMAC + "/2",
+			"site":       "default",
+			"device_mac": fakeSwitchMAC,
+			"index":      int64(2),
+			"name":       "old",
+		}
+		planned := map[string]any{}
+		for k, v := range prior {
+			planned[k] = v
+		}
+		planned["name"] = "new"
+
+		incoming := tfIdentity(t, r)
+		if d := incoming.Set(ctx, devicePortIdentityModel{
+			DeviceMAC: hwtypes.NewMACAddressValue(fakeSwitchMAC),
+			Index:     types.Int64Value(2),
+			Site:      types.StringNull(),
+		}); d.HasError() {
+			t.Fatalf("set incoming identity: %v", d)
+		}
+
+		resp := &fwresource.UpdateResponse{State: tfState(t, s, prior), Identity: tfIdentity(t, r)}
+		r.Update(ctx, fwresource.UpdateRequest{
+			Plan:     tfPlan(t, s, planned),
+			Config:   tfConfig(t, s, planned),
+			State:    tfState(t, s, prior),
+			Identity: incoming,
+		}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("Update: %v", resp.Diagnostics)
+		}
+
+		var got devicePortIdentityModel
+		if d := resp.Identity.Get(ctx, &got); d.HasError() {
+			t.Fatalf("identity: %v", d)
+		}
+		if got.DeviceMAC.ValueString() != fakeSwitchMAC ||
+			got.Index.ValueInt64() != 2 || !got.Site.IsNull() {
+			t.Errorf("identity = %+v, want %s/2 with null site preserved", got, fakeSwitchMAC)
+		}
+	})
+
+	t.Run("does not set identity when write fails", func(t *testing.T) {
+		sw, client := newFakeSwitch(t, map[string]any{"port_idx": 2, "name": "old"})
+		sw.reject = true
+		r := &devicePortResource{client: client}
+		s := resourceSchema(t, r)
+		prior := map[string]any{
+			"id":         fakeSwitchMAC + "/2",
+			"site":       "default",
+			"device_mac": fakeSwitchMAC,
+			"index":      int64(2),
+			"name":       "old",
+		}
+		planned := map[string]any{}
+		for k, v := range prior {
+			planned[k] = v
+		}
+		planned["name"] = "new"
+
+		resp := &fwresource.UpdateResponse{State: tfState(t, s, prior), Identity: tfIdentity(t, r)}
+		r.Update(ctx, fwresource.UpdateRequest{
+			Plan:   tfPlan(t, s, planned),
+			Config: tfConfig(t, s, planned),
+			State:  tfState(t, s, prior),
+		}, resp)
+		if !resp.Diagnostics.HasError() {
+			t.Fatal("expected error diagnostic when controller rejects update")
+		}
+		if !resp.Identity.Raw.IsNull() {
+			t.Errorf("identity = %v, want null after failed write", resp.Identity.Raw)
+		}
+	})
+
+	t.Run("protocol ApplyResourceChange", func(t *testing.T) {
+		cases := []struct {
+			name            string
+			plannedIdentity map[string]tftypes.Value
+			wantSite        string
+			wantSiteNull    bool
+		}{
+			{
+				name:            "without planned identity (OpenTofu 1.11 / pre-identity state)",
+				plannedIdentity: nil,
+				wantSite:        "default",
+			},
+			{
+				name: "with planned identity",
+				plannedIdentity: map[string]tftypes.Value{
+					"device_mac": tftypes.NewValue(tftypes.String, fakeSwitchMAC),
+					"index":      tftypes.NewValue(tftypes.Number, 2),
+					"site":       tftypes.NewValue(tftypes.String, "default"),
+				},
+				wantSite: "default",
+			},
+			{
+				name: "with planned identity omitting optional site",
+				plannedIdentity: map[string]tftypes.Value{
+					"device_mac": tftypes.NewValue(tftypes.String, fakeSwitchMAC),
+					"index":      tftypes.NewValue(tftypes.Number, 2),
+					"site":       tftypes.NewValue(tftypes.String, nil),
+				},
+				wantSiteNull: true,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				sw, _ := newFakeSwitch(t, map[string]any{"port_idx": 2, "name": "old"})
+				srv := newConfiguredProviderServer(t, sw.url)
+
+				schemas, err := srv.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{})
+				if err != nil {
+					t.Fatalf("GetProviderSchema: %v", err)
+				}
+				identitySchemas, err := srv.GetResourceIdentitySchemas(
+					ctx,
+					&tfprotov6.GetResourceIdentitySchemasRequest{},
+				)
+				if err != nil {
+					t.Fatalf("GetResourceIdentitySchemas: %v", err)
+				}
+
+				stateType := schemas.ResourceSchemas["unifi_device_port"].ValueType()
+				identityType := identitySchemas.IdentitySchemas["unifi_device_port"].ValueType()
+
+				priorVals := map[string]tftypes.Value{
+					"id":         tftypes.NewValue(tftypes.String, fakeSwitchMAC+"/2"),
+					"site":       tftypes.NewValue(tftypes.String, "default"),
+					"device_mac": tftypes.NewValue(tftypes.String, fakeSwitchMAC),
+					"index":      tftypes.NewValue(tftypes.Number, 2),
+					"name":       tftypes.NewValue(tftypes.String, "old"),
+				}
+				plannedVals := map[string]tftypes.Value{
+					"id":         tftypes.NewValue(tftypes.String, fakeSwitchMAC+"/2"),
+					"site":       tftypes.NewValue(tftypes.String, "default"),
+					"device_mac": tftypes.NewValue(tftypes.String, fakeSwitchMAC),
+					"index":      tftypes.NewValue(tftypes.Number, 2),
+					"name":       tftypes.NewValue(tftypes.String, "new"),
+				}
+
+				priorState, err := tfprotov6.NewDynamicValue(
+					stateType,
+					objectWithNulls(t, stateType, priorVals),
+				)
+				if err != nil {
+					t.Fatalf("prior state: %v", err)
+				}
+				plannedState, err := tfprotov6.NewDynamicValue(
+					stateType,
+					objectWithNulls(t, stateType, plannedVals),
+				)
+				if err != nil {
+					t.Fatalf("planned state: %v", err)
+				}
+				cfg, err := tfprotov6.NewDynamicValue(
+					stateType,
+					objectWithNulls(t, stateType, plannedVals),
+				)
+				if err != nil {
+					t.Fatalf("config: %v", err)
+				}
+
+				req := &tfprotov6.ApplyResourceChangeRequest{
+					TypeName:     "unifi_device_port",
+					PriorState:   &priorState,
+					PlannedState: &plannedState,
+					Config:       &cfg,
+				}
+				if tc.plannedIdentity != nil {
+					idVal, err := tfprotov6.NewDynamicValue(
+						identityType,
+						objectWithNulls(t, identityType, tc.plannedIdentity),
+					)
+					if err != nil {
+						t.Fatalf("planned identity: %v", err)
+					}
+					req.PlannedIdentity = &tfprotov6.ResourceIdentityData{
+						IdentityData: &idVal,
+					}
+				}
+
+				applyResp, err := srv.ApplyResourceChange(ctx, req)
+				if err != nil {
+					t.Fatalf("ApplyResourceChange: %v", err)
+				}
+				failOnErrorDiagnostics(t, "ApplyResourceChange", applyResp.Diagnostics)
+
+				if applyResp.NewIdentity == nil || applyResp.NewIdentity.IdentityData == nil {
+					t.Fatal("ApplyResourceChange returned nil NewIdentity")
+				}
+				gotID, err := applyResp.NewIdentity.IdentityData.Unmarshal(identityType)
+				if err != nil {
+					t.Fatalf("unmarshal NewIdentity: %v", err)
+				}
+				var attrs map[string]tftypes.Value
+				if err := gotID.As(&attrs); err != nil {
+					t.Fatalf("NewIdentity is not an object: %v", err)
+				}
+				var gotMAC string
+				if err := attrs["device_mac"].As(&gotMAC); err != nil || gotMAC != fakeSwitchMAC {
+					t.Errorf("identity device_mac = %v, want %q", attrs["device_mac"], fakeSwitchMAC)
+				}
+				if !attrs["index"].Equal(tftypes.NewValue(tftypes.Number, 2)) {
+					t.Errorf("identity index = %v, want 2", attrs["index"])
+				}
+				if tc.wantSiteNull {
+					if !attrs["site"].IsNull() {
+						t.Errorf("identity site = %v, want null", attrs["site"])
+					}
+				} else {
+					var gotSite string
+					if err := attrs["site"].As(&gotSite); err != nil || gotSite != tc.wantSite {
+						t.Errorf("identity site = %v, want %q", attrs["site"], tc.wantSite)
+					}
+				}
+			})
+		}
+	})
 }
 
 func TestDevicePortRead(t *testing.T) {
