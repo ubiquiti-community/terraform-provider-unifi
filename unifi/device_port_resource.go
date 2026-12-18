@@ -243,13 +243,28 @@ func (r *devicePortResource) Update(
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	state, _, diags := r.write(ctx, plan)
+	state, site, diags := r.write(ctx, plan)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	if resp.Identity != nil {
+		// Identity is immutable once set: preserve an incoming identity
+		// unchanged, and derive one from the written state only when none
+		// was provided (e.g. OpenTofu 1.11 or pre-identity state).
+		identity := devicePortIdentity(
+			cleanMAC(state.DeviceMAC.ValueString()), state.Index.ValueInt64(), site,
+		)
+		if req.Identity != nil && !req.Identity.Raw.IsFullyNull() {
+			resp.Diagnostics.Append(req.Identity.Get(ctx, &identity)...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+		}
+		resp.Diagnostics.Append(resp.Identity.Set(ctx, identity)...)
+	}
 }
 
 // write sends the planned port override to the controller and returns the
