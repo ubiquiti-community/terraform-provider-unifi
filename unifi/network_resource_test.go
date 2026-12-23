@@ -210,6 +210,32 @@ func TestAccNetworkFramework_dhcp(t *testing.T) {
 	})
 }
 
+// The controller creates an "auto" network with DHCP DNS switched off, so a
+// network with custom DNS servers and no setting_preference must still apply.
+func TestAccNetworkFramework_dhcpDNS(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { preCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccNetworkFrameworkConfig_dhcpDNS(),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						"unifi_network.test_dhcp_dns",
+						"dhcp_server.dns.enabled",
+						"true",
+					),
+					resource.TestCheckResourceAttr(
+						"unifi_network.test_dhcp_dns",
+						"setting_preference",
+						"manual",
+					),
+				),
+			},
+		},
+	})
+}
+
 // testAccNetworkFrameworkImportStateIDFunc returns the bare controller
 // ObjectID of the named resource for use as a string import ID.
 func testAccNetworkFrameworkImportStateIDFunc(
@@ -286,6 +312,26 @@ resource "unifi_network" "test_dhcp" {
 		start     = "192.168.20.10"
 		stop      = "192.168.20.254"
 		leasetime = "24h0m0s"
+	}
+}
+`
+}
+
+func testAccNetworkFrameworkConfig_dhcpDNS() string {
+	return `
+resource "unifi_network" "test_dhcp_dns" {
+	name   = "Test DHCP DNS Network"
+	subnet = "192.168.21.1/24"
+	vlan   = 21
+
+	dhcp_server = {
+		enabled = true
+		start   = "192.168.21.10"
+		stop    = "192.168.21.254"
+		dns = {
+			enabled = true
+			servers = ["1.1.1.1"]
+		}
 	}
 }
 `
