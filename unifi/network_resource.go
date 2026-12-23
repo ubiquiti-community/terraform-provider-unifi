@@ -560,7 +560,7 @@ func (r *networkResource) Schema(
 				},
 			},
 			"setting_preference": schema.StringAttribute{
-				MarkdownDescription: "Setting preference. Must be one of `auto` or `manual`. Taken from the controller when not set; an adopted network keeps its own preference, so importing a `manual` network no longer proposes `auto` - which would also reset DHCP guarding (#544).",
+				MarkdownDescription: "Setting preference. Must be one of `auto` or `manual`. Taken from the controller when not set; an adopted network keeps its own preference, so importing a `manual` network no longer proposes `auto` - which would also reset DHCP guarding (#544). When not set, a new network with DHCP DNS, NTP or WINS enabled is created as `manual`, because the controller switches them off on a new `auto` network (#814).",
 				Optional:            true,
 				Computed:            true,
 				Validators: []validator.String{
@@ -1718,6 +1718,12 @@ func (r *networkResource) Create(
 	// as before #544; only an imported network takes enabled from the controller.
 	if network.Enabled == nil {
 		network.Enabled = new(true)
+	}
+	// go-unifi sends an unset setting_preference as "auto", and the controller
+	// then creates the network with DHCP DNS, NTP and WINS switched off (#814).
+	if network.SettingPreference == nil &&
+		(network.DHCPDDNSEnabled || network.DHCPDNtpEnabled || network.DHCPDWinsEnabled) {
+		network.SettingPreference = new("manual")
 	}
 
 	createdNetwork, err := r.client.CreateNetwork(ctx, site, network)
