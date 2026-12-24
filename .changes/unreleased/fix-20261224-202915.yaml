@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_wlan`: creating a WLAN without `ap_group` (or with `mode = "all"` and no `ids`) no longer fails with "inconsistent result after apply".** The plan promised `ap_group.ids = null`, but the create fills in the site''s default AP group, so the new state held its ID. `ap_group.ids` is now optional and computed: it is unknown until the create resolves it, and kept from state afterwards (from #806 by @DivMode)'
+time: 2026-12-24T20:29:15.87293449Z

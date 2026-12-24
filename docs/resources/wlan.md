@@ -135,7 +135,7 @@ resource "unifi_wlan" "wifi" {
 
 Optional:
 
-- `ids` (Set of String) List of AP group IDs to apply this WLAN to.
+- `ids` (Set of String) List of AP group IDs to apply this WLAN to. When unset on a new WLAN with mode `all`, the site's default AP group is used.
 - `mode` (String) Access point group mode. Defaults to `all` for a newly created WLAN; an existing WLAN keeps the controller's value when unset.
 
 

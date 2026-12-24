@@ -63,6 +63,13 @@ func newUpdateFakeController(t *testing.T, kind, id, document string) (*fakeCont
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"meta":{"rc":"ok"},"data":[]}`))
 	})
+	// The site's default AP group, which a WLAN create without ap_group ids
+	// resolves.
+	const apGroups = `[{"_id":"6650aa00000000000000d001","attr_hidden_id":"default"}]`
+	mux.HandleFunc("/v2/api/site/default/apgroups", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(apGroups))
+	})
 	mux.HandleFunc("/api/s/default/rest/"+kind+"/"+id, f.serve(t))
 	mux.HandleFunc("/api/s/default/rest/"+kind, f.serve(t))
 

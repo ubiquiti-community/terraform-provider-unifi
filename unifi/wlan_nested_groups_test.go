@@ -359,8 +359,12 @@ func TestWLANNestedGroups_roundTrip(t *testing.T) {
 	if !fresh.Radius.Equal(freshRadius) {
 		t.Errorf("fresh radius = %v, want %v", fresh.Radius, freshRadius)
 	}
-	if !fresh.ApGroup.Equal(wlanApGroupDefault()) {
-		t.Errorf("fresh ap_group = %v, want %v", fresh.ApGroup, wlanApGroupDefault())
+	freshApGroup := types.ObjectValueMust(wlanApGroupAttrTypes(), map[string]attr.Value{
+		"ids":  types.SetNull(types.StringType),
+		"mode": types.StringValue("all"),
+	})
+	if !fresh.ApGroup.Equal(freshApGroup) {
+		t.Errorf("fresh ap_group = %v, want %v", fresh.ApGroup, freshApGroup)
 	}
 	if !fresh.Schedule.IsNull() {
 		t.Errorf("fresh schedule = %v, want null", fresh.Schedule)

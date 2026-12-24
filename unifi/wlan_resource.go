@@ -228,9 +228,11 @@ func wlanRadiusPlanShape() types.Object {
 	})
 }
 
-func wlanApGroupDefault() types.Object {
+// wlanApGroupPlanShape is the create-time ap_group: mode `all` with ids
+// unknown, because Create resolves them to the site's default AP group (#806).
+func wlanApGroupPlanShape() types.Object {
 	return types.ObjectValueMust(wlanApGroupAttrTypes(), map[string]attr.Value{
-		"ids":  types.SetNull(types.StringType),
+		"ids":  types.SetUnknown(types.StringType),
 		"mode": types.StringValue("all"),
 	})
 }
@@ -541,9 +543,14 @@ func (r *wlanFrameworkResource) Schema(
 				},
 				Attributes: map[string]schema.Attribute{
 					"ids": schema.SetAttribute{
-						MarkdownDescription: "List of AP group IDs to apply this WLAN to.",
-						Optional:            true,
-						ElementType:         types.StringType,
+						MarkdownDescription: "List of AP group IDs to apply this WLAN to. When unset on a new WLAN " +
+							"with mode `all`, the site's default AP group is used.",
+						Optional:    true,
+						Computed:    true,
+						ElementType: types.StringType,
+						PlanModifiers: []planmodifier.Set{
+							setplanmodifier.UseStateForUnknown(),
+						},
 					},
 					"mode": schema.StringAttribute{
 						MarkdownDescription: "Access point group mode. Defaults to `all` for a newly created WLAN; " +
@@ -1259,12 +1266,13 @@ func (r *wlanFrameworkResource) ModifyPlan(
 	}
 }
 
-// planApGroupDefault gives ap_group its create-time shape (mode `all`, no ids,
-// which Create resolves to the site's default AP group) when the configuration
-// omits it. The group has no schema Default: a Default would also apply on
-// update and reset an adopted SSID's AP group assignment to `all`, clearing
-// its ap_group_ids (#544). On update UseStateForUnknown carries the prior
-// object, so only a create reaches the fill-in. Returns true when plan changed.
+// planApGroupDefault gives ap_group its create-time shape (mode `all`, ids
+// unknown until Create resolves the site's default AP group) when the
+// configuration omits it. The group has no schema Default: a Default would
+// also apply on update and reset an adopted SSID's AP group assignment to
+// `all`, clearing its ap_group_ids (#544). On update UseStateForUnknown
+// carries the prior object, so only a create reaches the fill-in. Returns true
+// when plan changed.
 func planApGroupDefault(
 	ctx context.Context,
 	req resource.ModifyPlanRequest,
@@ -1278,7 +1286,7 @@ func planApGroupDefault(
 	if diags.HasError() || !configApGroup.IsNull() {
 		return false, diags
 	}
-	plan.ApGroup = wlanApGroupDefault()
+	plan.ApGroup = wlanApGroupPlanShape()
 	return true, diags
 }
 

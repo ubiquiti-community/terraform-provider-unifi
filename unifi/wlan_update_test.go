@@ -100,9 +100,9 @@ func newAdoptedWLANHarness(t *testing.T) *updateHarness {
 	return h
 }
 
-// wlanBaseConfig matches wlanTestDocument. network_id and ap_group.ids are
-// Optional-only, and mac_filter differs from its nested defaults, so leaving
-// any of them out plans a change.
+// wlanBaseConfig matches wlanTestDocument. network_id is Optional-only, and
+// mac_filter differs from its nested defaults, so leaving either out plans a
+// change.
 func wlanBaseConfig() map[string]attr.Value {
 	return map[string]attr.Value{
 		"name":          types.StringValue("office"),
@@ -368,6 +368,65 @@ func Test_wlanFrameworkResource_Create(t *testing.T) {
 	h.assertEqual("state after Create differs from the plan", resolved, resp.State.Raw)
 	if got := h.fake.stored("x_passphrase"); got != "controller-generated" {
 		t.Errorf("stored x_passphrase = %v", got)
+	}
+}
+
+// Create fills in the site's default AP group when ap_group has mode "all"
+// and no ids, so the plan must leave ids unknown rather than promise null
+// (#806).
+func TestWLANCreateResolvesDefaultAPGroup(t *testing.T) {
+	for name, apGroup := range map[string]attr.Value{
+		"ap_group omitted": nil,
+		"mode all without ids": types.ObjectValueMust(wlanApGroupAttrTypes(), map[string]attr.Value{
+			"ids":  types.SetNull(types.StringType),
+			"mode": types.StringValue("all"),
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newWLANHarness(t, `{}`)
+			cfg := wlanBaseConfig()
+			delete(cfg, "ap_group")
+			if apGroup != nil {
+				cfg["ap_group"] = apGroup
+			}
+			config := h.config(cfg)
+			planned := h.plan(config)
+
+			var ids types.Set
+			tfsdk.Plan{Schema: h.schema, Raw: planned}.GetAttribute(
+				h.ctx, path.Root("ap_group").AtName("ids"), &ids)
+			if !ids.IsUnknown() {
+				t.Errorf("planned ap_group.ids = %v, want unknown", ids)
+			}
+
+			resp := &fwresource.CreateResponse{
+				State: tfsdk.State{Schema: h.schema, Raw: planned.Copy()},
+				Identity: &tfsdk.ResourceIdentity{
+					Schema: h.identity.Schema,
+					Raw:    h.identity.Raw.Copy(),
+				},
+			}
+			h.r.Create(h.ctx, fwresource.CreateRequest{
+				Config: tfsdk.Config{Schema: h.schema, Raw: config},
+				Plan:   tfsdk.Plan{Schema: h.schema, Raw: planned},
+			}, resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("Create: %v", resp.Diagnostics)
+			}
+			resolved, err := util.ResolveUnknowns(planned, resp.State.Raw)
+			if err != nil {
+				t.Fatalf("resolving the plan from the new state: %v", err)
+			}
+			h.assertEqual("state after Create differs from the plan", resolved, resp.State.Raw)
+			got := fmt.Sprint(h.fake.stored("ap_group_ids"))
+			if got != "[6650aa00000000000000d001]" {
+				t.Errorf("stored ap_group_ids = %s, want the default AP group", got)
+			}
+
+			h.state, h.identity = resp.State, resp.Identity
+			h.assertEqual("refresh after Create changed the state", h.state.Raw, h.read().Raw)
+			h.assertEqual("plan after Create is not empty", h.state.Raw, h.plan(config))
+		})
 	}
 }
 
