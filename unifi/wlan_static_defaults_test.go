@@ -229,9 +229,9 @@ func TestWLANCreateKeepsCreateTimeDefaults(t *testing.T) {
 	wantString("wpa.mode", plannedObject(t, attrs["wpa"], "wpa")["mode"], "wpa2")
 	apGroup := plannedObject(t, attrs["ap_group"], "ap_group")
 	wantString("ap_group.mode", apGroup["mode"], "all")
-	if !apGroup["ids"].IsKnown() || !apGroup["ids"].IsNull() {
+	if apGroup["ids"].IsKnown() {
 		t.Errorf(
-			"ap_group.ids = %v, want null (Create resolves the default AP group)",
+			"ap_group.ids = %v, want unknown (Create resolves the default AP group, #806)",
 			apGroup["ids"],
 		)
 	}
