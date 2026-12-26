@@ -5,8 +5,11 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
@@ -26,8 +29,8 @@ import (
 // without declaring `enabled` planned `false -> true`, which would have
 // reopened the port to the internet, and `tcp -> tcp_udp` alongside it.
 //
-// `enabled` is deprecated in favour of removing the rule, but deprecation does
-// not protect anyone: the attribute still works and its Default still wins.
+// `enabled` was deprecated at the time, but deprecation did not protect
+// anyone: the attribute still worked and its Default still won.
 func TestPortForwardNoStaticDefaultsOnAdoptedAttributes(t *testing.T) {
 	var resp resource.SchemaResponse
 	(&portForwardResource{}).Schema(
@@ -51,7 +54,7 @@ func TestPortForwardNoStaticDefaultsOnAdoptedAttributes(t *testing.T) {
 		)
 	}
 	if len(enabled.PlanModifiers) == 0 {
-		t.Error("enabled needs UseStateForUnknown so the controller's value is held")
+		t.Error("enabled needs a plan modifier so the controller's value is held")
 	}
 
 	protocol, ok := resp.Schema.Attributes["protocol"].(schema.StringAttribute)
@@ -69,42 +72,57 @@ func TestPortForwardNoStaticDefaultsOnAdoptedAttributes(t *testing.T) {
 	}
 }
 
-// Companion to the schema guard above, covering the CREATE path, which has no
-// controller value to hold: a rule created without declaring `enabled` must
-// still be written disabled, so omitting the attribute never opens a port.
-//
-// This holds because unifi.PortForward.Enabled is a plain bool with no
-// omitempty, and ValueBool() on an unknown value yields false - so the create
-// body carries "enabled": false. Measured on a live controller by creating a
-// probe rule with the attribute undeclared: the controller stored
-// enabled=false. The test pins the serialization rather than the measurement.
-func TestPortForwardCreateWithoutEnabledIsDisabled(t *testing.T) {
-	r := &portForwardResource{}
-
-	model := &portForwardResourceModel{
-		Name: types.StringValue("probe"),
-		// Enabled left unknown, as an undeclared Optional+Computed attribute
-		// is during Create.
-		Enabled:        types.BoolUnknown(),
-		Protocol:       types.StringUnknown(),
-		Logging:        types.BoolUnknown(),
-		Wan:            types.ObjectNull(portForwardWanModel{}.AttributeTypes()),
-		Forward:        types.ObjectNull(portForwardForwardModel{}.AttributeTypes()),
-		SourceLimiting: types.ObjectNull(portForwardSourceLimitingModel{}.AttributeTypes()),
-		DestinationIPs: types.ListNull(
-			types.ObjectType{AttrTypes: portForwardDestinationIPModel{}.AttributeTypes()},
-		),
+// TestPortForwardEnabledDefaultsOnCreateOnly covers both sides of `enabled`
+// when the configuration does not set it. A new rule is planned enabled, as
+// the UniFi UI creates it: after #553 dropped the static default it was
+// written disabled, so a working rule needed the attribute that was then
+// deprecated (paultyng#255/#258 reported the same in 2022). An existing rule
+// keeps the controller's value, so a rule disabled there is not reopened.
+func TestPortForwardEnabledDefaultsOnCreateOnly(t *testing.T) {
+	ctx := context.Background()
+	var resp resource.SchemaResponse
+	(&portForwardResource{}).Schema(ctx, resource.SchemaRequest{}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("schema: %v", resp.Diagnostics)
+	}
+	enabled, ok := resp.Schema.Attributes["enabled"].(schema.BoolAttribute)
+	if !ok {
+		t.Fatalf("enabled is %T, want schema.BoolAttribute", resp.Schema.Attributes["enabled"])
+	}
+	if enabled.DeprecationMessage != "" {
+		t.Error("enabled must not be deprecated: it is the only way to manage whether a rule is on")
 	}
 
-	pf, diags := r.modelToPortForward(context.Background(), model)
-	if diags.HasError() {
-		t.Fatalf("modelToPortForward: %v", diags)
+	schemaType := resp.Schema.Type().TerraformType(ctx)
+	plan := func(state tfsdk.State, prior types.Bool) types.Bool {
+		t.Helper()
+		req := planmodifier.BoolRequest{
+			Path:        path.Root("enabled"),
+			ConfigValue: types.BoolNull(),
+			PlanValue:   types.BoolUnknown(),
+			StateValue:  prior,
+			State:       state,
+		}
+		out := &planmodifier.BoolResponse{PlanValue: req.PlanValue}
+		for _, m := range enabled.PlanModifiers {
+			m.PlanModifyBool(ctx, req, out)
+		}
+		return out.PlanValue
 	}
-	if pf.Enabled {
-		t.Error(
-			"a rule created without declaring enabled must be written disabled: " +
-				"omitting the attribute must never open a WAN port (#544)",
-		)
+	noState := tfsdk.State{Schema: resp.Schema, Raw: tftypes.NewValue(schemaType, nil)}
+	existing := tfsdk.State{
+		Schema: resp.Schema,
+		Raw:    tftypes.NewValue(schemaType, tftypes.UnknownValue),
+	}
+
+	if got := plan(noState, types.BoolNull()); !got.Equal(types.BoolValue(true)) {
+		t.Errorf("new rule without enabled planned %v, want true", got)
+	}
+	if got := plan(existing, types.BoolValue(false)); !got.Equal(types.BoolValue(false)) {
+		t.Errorf("rule disabled on the controller planned %v, want false held (#544)", got)
+	}
+	if got := plan(existing, types.BoolValue(true)); !got.Equal(types.BoolValue(true)) {
+		t.Errorf("enabled rule planned %v, want true held", got)
 	}
 }
 
