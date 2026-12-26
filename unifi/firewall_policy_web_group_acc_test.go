@@ -64,6 +64,42 @@ func TestAccFirewallPolicy_webGroup(t *testing.T) {
 				),
 			},
 			{
+				// Away from the group to literal domains, and back: the
+				// value being left must not be sent with the new one.
+				Config: testAccFirewallPolicyWebTargetConfig(
+					name, "after", `"example.com"`, "WEB",
+					`web_domains = ["example.net"]`,
+				),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(policy, "destination.web_domains.#", "1"),
+					resource.TestCheckResourceAttr(policy, "destination.web_group_id", ""),
+					resource.TestCheckResourceAttr(
+						policy, "destination.matching_target_type", "SPECIFIC",
+					),
+				),
+			},
+			{
+				Config: testAccFirewallPolicyWebGroupConfig(name, "after", `"example.com"`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrPair(
+						policy, "destination.web_group_id", group, "id",
+					),
+					resource.TestCheckResourceAttr(
+						policy, "destination.matching_target_type", "OBJECT",
+					),
+				),
+			},
+			{
+				// Leaving WEB altogether drops the group.
+				Config: testAccFirewallPolicyWebTargetConfig(
+					name, "after", `"example.com"`, "ANY", "",
+				),
+				Check: resource.TestCheckResourceAttr(policy, "destination.web_group_id", ""),
+			},
+			{
+				Config: testAccFirewallPolicyWebGroupConfig(name, "after", `"example.com"`),
+			},
+			{
 				ResourceName:      policy,
 				ImportState:       true,
 				ImportStateVerify: true,
@@ -73,6 +109,15 @@ func TestAccFirewallPolicy_webGroup(t *testing.T) {
 }
 
 func testAccFirewallPolicyWebGroupConfig(name, description, members string) string {
+	return testAccFirewallPolicyWebTargetConfig(
+		name, description, members, "WEB",
+		"web_group_id = unifi_firewall_group.test.id",
+	)
+}
+
+func testAccFirewallPolicyWebTargetConfig(
+	name, description, members, target, value string,
+) string {
 	return fmt.Sprintf(`
 data "unifi_firewall_zone" "internal" {
   name = "Internal"
@@ -102,9 +147,9 @@ resource "unifi_firewall_policy" "test" {
 
   destination = {
     zone_id         = data.unifi_firewall_zone.external.id
-    matching_target = "WEB"
-    web_group_id    = unifi_firewall_group.test.id
+    matching_target = %[4]q
+    %[5]s
   }
 }
-`, name, description, members)
+`, name, description, members, target, value)
 }

@@ -907,6 +907,10 @@ func (r *firewallPolicyResource) ModifyPlan(
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	firewallPolicyWebTargetSwitch(ctx, req, resp)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	var value types.Object
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("schedule"), &value)...)
 	if resp.Diagnostics.HasError() || value.IsNull() || value.IsUnknown() {
@@ -971,6 +975,71 @@ func firewallPolicyEndpointTargetDefaults(
 			if configured.IsNull() {
 				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, def)...)
 			}
+		}
+	}
+}
+
+// firewallPolicyWebTargetSwitch stops a policy moving between web_domains and
+// web_group_id (or away from WEB) from sending the old value along with the new
+// one, which the controller refuses with
+// api.err.ConflictingFirewallDestinationWebFields.
+//
+// Both attributes are Optional and Computed with UseStateForUnknown, so the one
+// the configuration drops would otherwise keep its state value. It is planned
+// as unknown instead, which is not sent, and so is matching_target_type, which
+// follows from the target: a carried over OBJECT or SPECIFIC would be stale.
+func firewallPolicyWebTargetSwitch(
+	ctx context.Context,
+	req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse,
+) {
+	if req.State.Raw.IsNull() {
+		return
+	}
+	for _, endpoint := range []string{"source", "destination"} {
+		at := func(name string) path.Path { return path.Root(endpoint).AtName(name) }
+		var target, priorTarget, priorGroup, group types.String
+		var priorDomains, domains types.List
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, at("matching_target"), &target)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, at("matching_target"), &priorTarget)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, at("web_group_id"), &priorGroup)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, at("web_domains"), &priorDomains)...)
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, at("web_group_id"), &group)...)
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, at("web_domains"), &domains)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		leavesWeb := priorTarget.ValueString() == "WEB" && !target.IsUnknown() &&
+			target.ValueString() != "WEB"
+		entersWeb := priorTarget.ValueString() != "WEB" && target.ValueString() == "WEB"
+
+		dropGroup := priorGroup.ValueString() != "" && group.IsNull() &&
+			(!domains.IsNull() || leavesWeb)
+		// Entering or leaving WEB, even an empty or null list cannot be carried
+		// over: the controller reads it back as [] on WEB and null elsewhere.
+		dropDomains := domains.IsNull() && (leavesWeb || entersWeb ||
+			(!group.IsNull() && len(priorDomains.Elements()) > 0))
+		if !dropGroup && !dropDomains {
+			continue
+		}
+		if dropGroup {
+			resp.Diagnostics.Append(
+				resp.Plan.SetAttribute(ctx, at("web_group_id"), types.StringUnknown())...)
+		}
+		if dropDomains {
+			resp.Diagnostics.Append(
+				resp.Plan.SetAttribute(
+					ctx,
+					at("web_domains"),
+					types.ListUnknown(types.StringType),
+				)...)
+		}
+		var targetType types.String
+		resp.Diagnostics.Append(
+			req.Config.GetAttribute(ctx, at("matching_target_type"), &targetType)...)
+		if targetType.IsNull() {
+			resp.Diagnostics.Append(
+				resp.Plan.SetAttribute(ctx, at("matching_target_type"), types.StringUnknown())...)
 		}
 	}
 }
