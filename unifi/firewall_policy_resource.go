@@ -316,8 +316,11 @@ type firewallPolicyEndpointModel struct {
 	MatchingTarget types.String `tfsdk:"matching_target"`
 	NetworkIDs     types.List   `tfsdk:"network_ids"`
 	ClientMACs     types.List   `tfsdk:"client_macs"`
-	IPs            types.List   `tfsdk:"ips"`
-	WebDomains     types.List   `tfsdk:"web_domains"`
+	// The addresses matched by a MAC source. The controller keeps them apart
+	// from client_macs, and only on the source.
+	MACs       types.List `tfsdk:"macs"`
+	IPs        types.List `tfsdk:"ips"`
+	WebDomains types.List `tfsdk:"web_domains"`
 	// DPI application and application category IDs, used on a destination when
 	// matching_target is APP or APP_CATEGORY. Null when not configured: the
 	// controller omits them on every other target.
@@ -360,6 +363,7 @@ func (m firewallPolicyEndpointModel) AttributeTypes() map[string]attr.Type {
 		"matching_target":         types.StringType,
 		"network_ids":             types.ListType{ElemType: types.StringType},
 		"client_macs":             types.ListType{ElemType: types.StringType},
+		"macs":                    types.ListType{ElemType: types.StringType},
 		"ips":                     types.ListType{ElemType: types.StringType},
 		"web_domains":             types.ListType{ElemType: types.StringType},
 		"app_ids":                 types.SetType{ElemType: types.Int64Type},
@@ -427,7 +431,8 @@ func (r *firewallPolicyResource) Schema(
 		},
 		"matching_target": schema.StringAttribute{
 			MarkdownDescription: "What to match: `ANY`, `NETWORK`, `CLIENT`, `IP`, " +
-				"`DEVICE`, `MAC`, `WEB` (domains/FQDN), `REGION` (country codes, " +
+				"`DEVICE`, `MAC` (on the source only, set `macs`), `WEB` (domains/FQDN), " +
+				"`REGION` (country codes, " +
 				"set `regions`), `IID` (IPv6 interface identifier, set `iid`), or, on the " +
 				"destination only, `APP` (DPI applications, set `app_ids`) or `APP_CATEGORY` " +
 				"(DPI application categories, set `app_category_ids`). The " +
@@ -454,6 +459,22 @@ func (r *firewallPolicyResource) Schema(
 			Optional:            true,
 			Computed:            true,
 			ElementType:         types.StringType,
+			PlanModifiers: []planmodifier.List{
+				listplanmodifier.UseStateForUnknown(),
+			},
+		},
+		"macs": schema.ListAttribute{
+			MarkdownDescription: "List of MAC addresses to match. Only valid on the `source` with " +
+				"`matching_target` set to `MAC`, which requires it on a new policy. An existing " +
+				"policy keeps the controller's list when not set. A `CLIENT` target uses " +
+				"`client_macs` instead.",
+			Optional:    true,
+			Computed:    true,
+			ElementType: types.StringType,
+			Validators: []validator.List{
+				listvalidator.SizeAtLeast(1),
+				listvalidator.ValueStringsAre(validators.MACAddressValidator()),
+			},
 			PlanModifiers: []planmodifier.List{
 				listplanmodifier.UseStateForUnknown(),
 			},
@@ -890,6 +911,7 @@ func (r *firewallPolicyResource) ModifyPlan(
 	if req.Plan.Raw.IsNull() {
 		return
 	}
+	firewallPolicyRequireMACs(ctx, req, resp)
 	firewallPolicyEndpointTargetDefaults(ctx, req, resp)
 	if resp.Diagnostics.HasError() {
 		return
@@ -910,11 +932,13 @@ func (r *firewallPolicyResource) ModifyPlan(
 }
 
 // firewallPolicyTargetBoundDefaults are the endpoint attributes that only mean
-// something for one matching_target (match_mac/mac on an IP source, iid and
-// match_opposite_iid on IID), with the value a new policy is created with.
+// something for one matching_target (match_mac/mac on an IP source, macs on a
+// MAC source, iid and match_opposite_iid on IID), with the value a new policy is
+// created with.
 var firewallPolicyTargetBoundDefaults = map[string]attr.Value{
 	"match_mac":          types.BoolValue(false),
 	"mac":                types.StringValue(""),
+	"macs":               types.ListNull(types.StringType),
 	"iid":                types.StringValue(""),
 	"match_opposite_iid": types.BoolValue(false),
 }
@@ -960,6 +984,35 @@ func firewallPolicyEndpointTargetDefaults(
 			}
 		}
 	}
+}
+
+// firewallPolicyRequireMACs rejects a source that starts matching on MAC, on a
+// new policy or by a changed matching_target, without the list to match: the
+// controller answers api.err.EmptyFirewallPolicySourceMacs. A policy that already
+// matches on MAC may leave macs unset and keeps the controller's list.
+func firewallPolicyRequireMACs(
+	ctx context.Context,
+	req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse,
+) {
+	target := path.Root("source").AtName("matching_target")
+	macs := path.Root("source").AtName("macs")
+	var planned, prior types.String
+	var configured types.List
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, target, &planned)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, macs, &configured)...)
+	if !req.State.Raw.IsNull() {
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, target, &prior)...)
+	}
+	if resp.Diagnostics.HasError() || planned.ValueString() != "MAC" ||
+		prior.ValueString() == "MAC" || !configured.IsNull() {
+		return
+	}
+	resp.Diagnostics.AddAttributeError(
+		macs,
+		"Missing MAC Addresses",
+		`macs must be set when matching_target is "MAC".`,
+	)
 }
 
 func (r *firewallPolicyResource) Create(
@@ -1530,6 +1583,9 @@ func endpointModelToSource(
 	if !m.ClientMACs.IsNull() && !m.ClientMACs.IsUnknown() {
 		diags.Append(m.ClientMACs.ElementsAs(ctx, &ep.ClientMACs, false)...)
 	}
+	if !m.MACs.IsNull() && !m.MACs.IsUnknown() {
+		diags.Append(m.MACs.ElementsAs(ctx, &ep.MACs, false)...)
+	}
 	if !m.WebDomains.IsNull() && !m.WebDomains.IsUnknown() {
 		diags.Append(m.WebDomains.ElementsAs(ctx, &ep.WebDomains, false)...)
 	}
@@ -1781,6 +1837,10 @@ func apiSourceToEndpointModel(
 	diags.Append(cd...)
 	m.ClientMACs = clientMACs
 
+	macs, md := types.ListValueFrom(ctx, types.StringType, src.MACs)
+	diags.Append(md...)
+	m.MACs = macs
+
 	ips, d := types.ListValueFrom(ctx, types.StringType, src.IPs)
 	diags.Append(d...)
 	m.IPs = ips
@@ -1819,8 +1879,9 @@ func apiDestinationToEndpointModel(
 		MatchOppositeIID:      types.BoolValue(dst.MatchOppositeIid),
 		IID:                   types.StringValue(dst.Iid),
 		MatchMAC:              types.BoolValue(dst.MatchMAC),
-		// The controller has no destination mac.
-		MAC: types.StringValue(""),
+		// The controller has no destination mac or macs.
+		MAC:  types.StringValue(""),
+		MACs: types.ListNull(types.StringType),
 	}
 	networkIDs, nd := types.ListValueFrom(ctx, types.StringType, dst.NetworkIDs)
 	diags.Append(nd...)

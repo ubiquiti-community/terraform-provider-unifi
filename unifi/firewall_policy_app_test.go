@@ -46,6 +46,7 @@ func firewallPolicyAppEndpoint(
 		MatchingTargetType:    types.StringNull(),
 		NetworkIDs:            types.ListNull(types.StringType),
 		ClientMACs:            types.ListNull(types.StringType),
+		MACs:                  types.ListNull(types.StringType),
 		IPs:                   types.ListNull(types.StringType),
 		WebDomains:            types.ListNull(types.StringType),
 		Regions:               types.ListNull(types.StringType),

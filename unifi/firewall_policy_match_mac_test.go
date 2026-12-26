@@ -54,6 +54,7 @@ func TestFirewallPolicyMatchMACRoundTrip(t *testing.T) {
 			MatchingTargetType: types.StringValue("SPECIFIC"),
 			NetworkIDs:         types.ListNull(types.StringType),
 			ClientMACs:         types.ListNull(types.StringType),
+			MACs:               types.ListNull(types.StringType),
 			IPs: types.ListValueMust(
 				types.StringType,
 				[]attr.Value{types.StringValue("192.0.2.10")},

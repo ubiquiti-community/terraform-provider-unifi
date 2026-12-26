@@ -268,7 +268,7 @@ resource "unifi_firewall_policy" "block_doh" {
 
 Required:
 
-- `matching_target` (String) What to match: `ANY`, `NETWORK`, `CLIENT`, `IP`, `DEVICE`, `MAC`, `WEB` (domains/FQDN), `REGION` (country codes, set `regions`), `IID` (IPv6 interface identifier, set `iid`), or, on the destination only, `APP` (DPI applications, set `app_ids`) or `APP_CATEGORY` (DPI application categories, set `app_category_ids`). The controller only accepts `REGION` on an external zone.
+- `matching_target` (String) What to match: `ANY`, `NETWORK`, `CLIENT`, `IP`, `DEVICE`, `MAC` (on the source only, set `macs`), `WEB` (domains/FQDN), `REGION` (country codes, set `regions`), `IID` (IPv6 interface identifier, set `iid`), or, on the destination only, `APP` (DPI applications, set `app_ids`) or `APP_CATEGORY` (DPI application categories, set `app_category_ids`). The controller only accepts `REGION` on an external zone.
 - `zone_id` (String) The ID of the firewall zone this endpoint belongs to. Use the `unifi_firewall_zone` data source to look up zone IDs by name.
 
 Optional:
@@ -280,6 +280,7 @@ Optional:
 - `ip_group_id` (String) ID of a `unifi_firewall_group` (address-group type) to match. Used when `matching_target` is `IP` with `matching_target_type = OBJECT`. Taken from the controller when not set (#544).
 - `ips` (List of String) List of IP addresses or CIDR ranges to match. Used when `matching_target` is `IP`.
 - `mac` (String) The MAC address bound to the source IP (IP/MAC binding). Only valid on the `source` endpoint with `matching_target = "IP"` and `match_mac = true`, which in turn requires it. An existing policy keeps the controller's value while `matching_target` is unchanged (#544).
+- `macs` (List of String) List of MAC addresses to match. Only valid on the `source` with `matching_target` set to `MAC`, which requires it on a new policy. An existing policy keeps the controller's list when not set. A `CLIENT` target uses `client_macs` instead.
 - `match_mac` (Boolean) The controller's `match_mac` flag (IP/MAC binding). Only valid on the `source` endpoint with `matching_target = "IP"`: the controller drops the flag on every other target (a `CLIENT` target already matches the clients in `client_macs` by MAC) and on the destination, so setting it to `true` anywhere else is rejected at plan time. On an `IP` source the controller also requires the bound MAC address, so `match_mac = true` also requires `mac`. Defaults to `false` for a new policy; an existing policy keeps the controller's value while `matching_target` is unchanged, so adopting an IP/MAC binding does not drop it (#544).
 - `match_opposite_iid` (Boolean) Invert the interface ID match: when `true`, the endpoint matches every address **except** those whose interface ID matches `iid`. Only valid with `matching_target = "IID"`. Defaults to `false` for a new policy; an existing policy keeps the controller's value while `matching_target` is unchanged (#544).
 - `match_opposite_ips` (Boolean) Invert the IP match: when `true`, the endpoint matches every address **except** those in `ips` / `ip_group_id`. Corresponds to the "Match Opposite" toggle on an `IP` matching target in the UniFi UI. Taken from the controller when not set (#544).
@@ -302,7 +303,7 @@ Read-Only:
 
 Required:
 
-- `matching_target` (String) What to match: `ANY`, `NETWORK`, `CLIENT`, `IP`, `DEVICE`, `MAC`, `WEB` (domains/FQDN), `REGION` (country codes, set `regions`), `IID` (IPv6 interface identifier, set `iid`), or, on the destination only, `APP` (DPI applications, set `app_ids`) or `APP_CATEGORY` (DPI application categories, set `app_category_ids`). The controller only accepts `REGION` on an external zone.
+- `matching_target` (String) What to match: `ANY`, `NETWORK`, `CLIENT`, `IP`, `DEVICE`, `MAC` (on the source only, set `macs`), `WEB` (domains/FQDN), `REGION` (country codes, set `regions`), `IID` (IPv6 interface identifier, set `iid`), or, on the destination only, `APP` (DPI applications, set `app_ids`) or `APP_CATEGORY` (DPI application categories, set `app_category_ids`). The controller only accepts `REGION` on an external zone.
 - `zone_id` (String) The ID of the firewall zone this endpoint belongs to. Use the `unifi_firewall_zone` data source to look up zone IDs by name.
 
 Optional:
@@ -314,6 +315,7 @@ Optional:
 - `ip_group_id` (String) ID of a `unifi_firewall_group` (address-group type) to match. Used when `matching_target` is `IP` with `matching_target_type = OBJECT`. Taken from the controller when not set (#544).
 - `ips` (List of String) List of IP addresses or CIDR ranges to match. Used when `matching_target` is `IP`.
 - `mac` (String) The MAC address bound to the source IP (IP/MAC binding). Only valid on the `source` endpoint with `matching_target = "IP"` and `match_mac = true`, which in turn requires it. An existing policy keeps the controller's value while `matching_target` is unchanged (#544).
+- `macs` (List of String) List of MAC addresses to match. Only valid on the `source` with `matching_target` set to `MAC`, which requires it on a new policy. An existing policy keeps the controller's list when not set. A `CLIENT` target uses `client_macs` instead.
 - `match_mac` (Boolean) The controller's `match_mac` flag (IP/MAC binding). Only valid on the `source` endpoint with `matching_target = "IP"`: the controller drops the flag on every other target (a `CLIENT` target already matches the clients in `client_macs` by MAC) and on the destination, so setting it to `true` anywhere else is rejected at plan time. On an `IP` source the controller also requires the bound MAC address, so `match_mac = true` also requires `mac`. Defaults to `false` for a new policy; an existing policy keeps the controller's value while `matching_target` is unchanged, so adopting an IP/MAC binding does not drop it (#544).
 - `match_opposite_iid` (Boolean) Invert the interface ID match: when `true`, the endpoint matches every address **except** those whose interface ID matches `iid`. Only valid with `matching_target = "IID"`. Defaults to `false` for a new policy; an existing policy keeps the controller's value while `matching_target` is unchanged (#544).
 - `match_opposite_ips` (Boolean) Invert the IP match: when `true`, the endpoint matches every address **except** those in `ips` / `ip_group_id`. Corresponds to the "Match Opposite" toggle on an `IP` matching target in the UniFi UI. Taken from the controller when not set (#544).

@@ -66,6 +66,7 @@ func TestFirewallPolicyMatchOppositeRoundTrip(t *testing.T) {
 				[]attr.Value{types.StringValue("net1")},
 			),
 			ClientMACs:            types.ListNull(types.StringType),
+			MACs:                  types.ListNull(types.StringType),
 			IPs:                   types.ListNull(types.StringType),
 			WebDomains:            types.ListNull(types.StringType),
 			AppIDs:                types.SetNull(types.Int64Type),

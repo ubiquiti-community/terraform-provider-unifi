@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_firewall_policy`: match MAC addresses on `source`.** A new `macs` attribute carries the list of a `matching_target = "MAC"` source. The provider did not know the field: the list was missing from the plan, and any update of an imported policy was refused with `api.err.EmptyFirewallPolicySourceMacs` (#838).'
+time: 2026-12-26T16:00:00.000000+01:00

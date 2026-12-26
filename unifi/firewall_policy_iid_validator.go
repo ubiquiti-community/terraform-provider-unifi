@@ -76,6 +76,8 @@ func validFirewallPolicyIID(value string) bool {
 //
 // It also pairs the destination-only APP and APP_CATEGORY targets with their
 // app_ids and app_category_ids; source rejects both targets and both lists.
+//
+// macs is only valid on a source with the MAC target.
 type firewallPolicyEndpointValidator struct {
 	// source is set on the source endpoint, which has no app targets.
 	source bool
@@ -84,7 +86,8 @@ type firewallPolicyEndpointValidator struct {
 func (firewallPolicyEndpointValidator) Description(context.Context) string {
 	return "iid is required when matching_target is IID, app_ids and app_category_ids " +
 		"when it is APP and APP_CATEGORY, and iid and " +
-		"match_opposite_iid are only valid with matching_target IID"
+		"match_opposite_iid are only valid with matching_target IID, and macs only on a " +
+		"source with matching_target MAC"
 }
 
 func (v firewallPolicyEndpointValidator) MarkdownDescription(ctx context.Context) string {
@@ -107,6 +110,14 @@ func (v firewallPolicyEndpointValidator) ValidateObject(
 	}
 
 	v.validateAppTargets(req, resp, attrs, target.ValueString())
+	if firewallPolicyAttrConfigured(attrs["macs"]) &&
+		(!v.source || target.ValueString() != "MAC") {
+		resp.Diagnostics.AddAttributeError(
+			req.Path.AtName("macs"),
+			"MAC List Without MAC Source",
+			`macs is only valid on the source, with matching_target "MAC".`,
+		)
+	}
 
 	iid, _ := attrs["iid"].(basetypes.StringValue)
 	iidSet := !iid.IsNull() && !iid.IsUnknown() && iid.ValueString() != ""
