@@ -148,6 +148,71 @@ func TestAccFirewallPolicy_import(t *testing.T) {
 	})
 }
 
+// TestAccFirewallPolicy_icmpv6Typename sets an ICMPv6 type, changes it and
+// checks both read back without a diff.
+func TestAccFirewallPolicy_icmpv6Typename(t *testing.T) {
+	if os.Getenv("UNIFI_SKIP_CONTAINER") == "" {
+		t.Skip(
+			"firewall policies require a real zone-based firewall controller; " +
+				"set UNIFI_SKIP_CONTAINER to run",
+		)
+	}
+
+	name := acctest.RandomWithPrefix("tf-acc-firewall-icmpv6")
+	const resourceName = "unifi_firewall_policy.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() {
+			preCheck(t)
+			testAccFirewallZonePreCheck(t)
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccFirewallPolicyCheckDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccFirewallPolicyICMPv6Config(name, "NEIGHBOR_SOLICITATION"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						resourceName,
+						"icmp.v6_typename",
+						"NEIGHBOR_SOLICITATION",
+					),
+					resource.TestCheckResourceAttrSet(resourceName, "icmp.typename"),
+				),
+			},
+			{
+				Config: testAccFirewallPolicyICMPv6Config(name, "ROUTER_SOLICITATION"),
+				Check: resource.TestCheckResourceAttr(
+					resourceName, "icmp.v6_typename", "ROUTER_SOLICITATION",
+				),
+			},
+			{
+				Config:   testAccFirewallPolicyICMPv6Config(name, "ROUTER_SOLICITATION"),
+				PlanOnly: true,
+			},
+			// A protocol change resets the types the config leaves unset, so the
+			// ICMPv6 type is not carried over to tcp.
+			{
+				Config: testAccFirewallPolicyProtocolConfig(name, "tcp", ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "protocol", "tcp"),
+					resource.TestCheckResourceAttr(resourceName, "icmp.typename", "ANY"),
+					resource.TestCheckResourceAttr(resourceName, "icmp.v6_typename", "ANY"),
+				),
+			},
+			{
+				Config:   testAccFirewallPolicyProtocolConfig(name, "tcp", ""),
+				PlanOnly: true,
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
 func testAccSetFirewallPolicySchedule(resourceName string) resource.TestCheckFunc {
 	return func(state *terraform.State) error {
 		rs, ok := state.RootModule().Resources[resourceName]
@@ -250,4 +315,46 @@ resource "unifi_firewall_policy" "test" {
   }
 }
 `, name, description)
+}
+
+func testAccFirewallPolicyICMPv6Config(name, v6Typename string) string {
+	return testAccFirewallPolicyProtocolConfig(
+		name, "icmpv6", fmt.Sprintf("icmp = {\n    v6_typename = %q\n  }", v6Typename),
+	)
+}
+
+// testAccFirewallPolicyProtocolConfig is a disabled IPv6 policy between two
+// throwaway zones, with the given protocol and icmp block ("" for none).
+func testAccFirewallPolicyProtocolConfig(name, protocol, icmp string) string {
+	return fmt.Sprintf(`
+resource "unifi_firewall_zone" "source" {
+  name        = %[1]q
+  network_ids = []
+}
+
+resource "unifi_firewall_zone" "destination" {
+  name        = "%[1]s-destination"
+  network_ids = []
+}
+
+resource "unifi_firewall_policy" "test" {
+  name       = %[1]q
+  action     = "ALLOW"
+  protocol   = %[2]q
+  ip_version = "IPV6"
+  enabled    = false
+
+  %[3]s
+
+  source = {
+    zone_id         = unifi_firewall_zone.source.id
+    matching_target = "ANY"
+  }
+
+  destination = {
+    zone_id         = unifi_firewall_zone.destination.id
+    matching_target = "ANY"
+  }
+}
+`, name, protocol, icmp)
 }

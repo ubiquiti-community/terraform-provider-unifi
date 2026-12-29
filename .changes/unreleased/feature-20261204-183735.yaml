@@ -1,0 +1,3 @@
+kind: feature
+body: '**`unifi_firewall_policy`: `icmp.typename` and `icmp.v6_typename` are settable.** A policy can match one ICMP or ICMPv6 type, for example only `NEIGHBOR_SOLICITATION`, instead of every type. Values are the controller''s type names (`ANY`, `ECHO_REQUEST`, …); read from the controller when not set'
+time: 2026-12-04T18:37:35.026059017+01:00

@@ -124,6 +124,10 @@ resource "unifi_firewall_policy" "lan_dmz_ping" {
   protocol = "icmp"
   enabled  = true
 
+  icmp = {
+    typename = "ECHO_REQUEST"
+  }
+
   source = {
     zone_id         = unifi_firewall_zone.lan.id
     matching_target = "ANY"
