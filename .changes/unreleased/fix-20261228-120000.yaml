@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_firewall_policy`: switching an existing policy between `ANY` and an `ip_group_id` no longer fails with "inconsistent result after apply".** The controller answers with an empty list for some matching targets and omits it for others; an empty `ips`, `network_ids`, `client_macs`, `web_domains` or `regions` now keeps its planned form on `source` and `destination`. Changing `matching_target` also no longer carries over the old target''s `ip_group_id`, match lists or, for `ANY`, `matching_target_type` when they are not configured, and switching between `ip_group_id` and `ips` clears the one that is no longer configured. Changing `port_matching_type` clears an unconfigured `port` or `port_group_id` the same way (#840)'
+time: 2026-12-28T12:00:00Z

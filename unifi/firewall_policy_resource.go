@@ -30,6 +30,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/ubiquiti-community/go-unifi/unifi"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/planmodifiers"
 	"github.com/ubiquiti-community/terraform-provider-unifi/unifi/util"
@@ -911,17 +912,34 @@ func (r *firewallPolicyResource) ModifyPlan(
 
 // firewallPolicyTargetBoundDefaults are the endpoint attributes that only mean
 // something for one matching_target (match_mac/mac on an IP source, iid and
-// match_opposite_iid on IID), with the value a new policy is created with.
+// match_opposite_iid on IID, ip_group_id and the match lists), with the value a
+// new policy is created with. The controller drops ip_group_id and ips on a
+// switch to ANY, so planning the old ones fails the apply (#840).
 var firewallPolicyTargetBoundDefaults = map[string]attr.Value{
 	"match_mac":          types.BoolValue(false),
 	"mac":                types.StringValue(""),
 	"iid":                types.StringValue(""),
 	"match_opposite_iid": types.BoolValue(false),
+	"ip_group_id":        types.StringValue(""),
+	"ips":                types.ListNull(types.StringType),
+	"network_ids":        types.ListNull(types.StringType),
+	"client_macs":        types.ListNull(types.StringType),
+	"web_domains":        types.ListNull(types.StringType),
+	"regions":            types.ListNull(types.StringType),
+	// Unknown, so that firewallPolicyMatchingTargetType derives it again.
+	"matching_target_type": types.StringUnknown(),
 }
 
-// firewallPolicyEndpointTargetDefaults resets the target-bound endpoint
-// attributes the configuration leaves unset to their create-time value when
-// the endpoint's matching_target changes.
+// firewallPolicyPortBoundDefaults are the same for port_matching_type. The
+// controller keeps a port_group_id sent next to ANY (#840).
+var firewallPolicyPortBoundDefaults = map[string]attr.Value{
+	"port":          types.StringNull(),
+	"port_group_id": types.StringValue(""),
+}
+
+// firewallPolicyEndpointTargetDefaults resets the target-bound and port-bound
+// endpoint attributes the configuration leaves unset to their create-time value
+// when the endpoint's matching_target or port_matching_type changes.
 //
 // Their attribute modifiers hold the controller's value on update (#544), so
 // an adopted IP/MAC binding or interface ID match is not dropped. That value
@@ -938,28 +956,88 @@ func firewallPolicyEndpointTargetDefaults(
 		return
 	}
 	for _, endpoint := range []string{"source", "destination"} {
-		target := path.Root(endpoint).AtName("matching_target")
-		var planned, prior types.String
-		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, target, &planned)...)
-		resp.Diagnostics.Append(req.State.GetAttribute(ctx, target, &prior)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if planned.Equal(prior) {
-			continue
-		}
-		for name, def := range firewallPolicyTargetBoundDefaults {
-			p := path.Root(endpoint).AtName(name)
-			var configured attr.Value
-			resp.Diagnostics.Append(req.Config.GetAttribute(ctx, p, &configured)...)
+		for selector, defaults := range map[string]map[string]attr.Value{
+			"matching_target":    firewallPolicyTargetBoundDefaults,
+			"port_matching_type": firewallPolicyPortBoundDefaults,
+		} {
+			p := path.Root(endpoint).AtName(selector)
+			var planned, prior types.String
+			resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, p, &planned)...)
+			resp.Diagnostics.Append(req.State.GetAttribute(ctx, p, &prior)...)
 			if resp.Diagnostics.HasError() {
 				return
 			}
-			if configured.IsNull() {
+			if planned.Equal(prior) {
+				if selector == "matching_target" {
+					firewallPolicyIPGroupSwitchDefaults(ctx, req, resp, path.Root(endpoint))
+				}
+				continue
+			}
+			for name, def := range defaults {
+				p := path.Root(endpoint).AtName(name)
+				var configured attr.Value
+				resp.Diagnostics.Append(req.Config.GetAttribute(ctx, p, &configured)...)
+				if resp.Diagnostics.HasError() {
+					return
+				}
+				if !configured.IsNull() {
+					continue
+				}
+				if planned.IsUnknown() {
+					// It may resolve to the prior value, which keeps the old ones.
+					typ := def.Type(ctx).TerraformType(ctx)
+					resp.Diagnostics.Append(resp.Plan.SetAttribute(
+						ctx, p, tftypes.NewValue(typ, tftypes.UnknownValue))...)
+					continue
+				}
 				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, def)...)
 			}
 		}
 	}
+}
+
+// firewallPolicyIPGroupSwitchDefaults clears the old ip_group_id or ips when an
+// endpoint that stays on the same matching_target switches from one to the
+// other. Held over, the old group would be sent next to the new ips, and the old
+// ips would fail the apply, as the controller answers [] for a group (#840).
+func firewallPolicyIPGroupSwitchDefaults(
+	ctx context.Context,
+	req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse,
+	endpoint path.Path,
+) {
+	groupPath, ipsPath := endpoint.AtName("ip_group_id"), endpoint.AtName("ips")
+	var group, priorGroup types.String
+	var ips, priorIPs types.List
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, groupPath, &group)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, ipsPath, &ips)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, groupPath, &priorGroup)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, ipsPath, &priorIPs)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	hasGroup := group.IsUnknown() || group.ValueString() != ""
+	hasIPs := ips.IsUnknown() || len(ips.Elements()) > 0
+	// An unknown value may resolve to an empty one, which keeps the old value, so
+	// the other attribute is unknown too.
+	switch {
+	case hasIPs && !hasGroup && priorGroup.ValueString() != "":
+		cleared := types.StringValue("")
+		if ips.IsUnknown() && group.IsNull() {
+			cleared = types.StringUnknown()
+		}
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, groupPath, cleared)...)
+	case hasGroup && ips.IsNull() && len(priorIPs.Elements()) > 0:
+		cleared := types.ListNull(types.StringType)
+		if group.IsUnknown() {
+			cleared = types.ListUnknown(types.StringType)
+		}
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, ipsPath, cleared)...)
+	default:
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(
+		ctx, endpoint.AtName("matching_target_type"), types.StringUnknown())...)
 }
 
 func (r *firewallPolicyResource) Create(
@@ -1485,10 +1563,15 @@ func modelToFirewallPolicy(
 // create the type is never controller-assigned, so a group reference derives
 // "OBJECT" — overriding a stale ""/"ANY"/"SPECIFIC" from state (e.g. when a
 // policy is switched from literal ips to a group). A controller-assigned
-// "OBJECT"/"LIST" is preserved.
+// "OBJECT"/"LIST" is preserved. An ANY match without a group drops any other
+// type: Network 11 stores none for it and rejects "ANY" with HTTP 400 (#840). A
+// stored "ANY" came from an older controller, which wants it back (#223).
 func firewallPolicyMatchingTargetType(matchingTarget, currentType, ipGroupID string) string {
 	if ipGroupID != "" && currentType != "OBJECT" && currentType != "LIST" {
 		return "OBJECT"
+	}
+	if matchingTarget == "ANY" && ipGroupID == "" && currentType != "ANY" {
+		return ""
 	}
 	if matchingTarget != "" && matchingTarget != "ANY" &&
 		(currentType == "" || currentType == "ANY") {
@@ -1620,6 +1703,37 @@ func withMatchingTargetType(
 	return newObj
 }
 
+// keepEmptyEndpointLists keeps the prior (planned or stored) null or [] for each
+// match list that is empty in both prior and m. The controller omits an empty
+// list on some targets and answers [] on others, so taking its form fails the
+// apply with an inconsistent result when the target changes (#840).
+func keepEmptyEndpointLists(
+	ctx context.Context,
+	prior types.Object,
+	m *firewallPolicyEndpointModel,
+	diags *diag.Diagnostics,
+) {
+	p, ok, d := util.ObjectAs[firewallPolicyEndpointModel](ctx, prior)
+	diags.Append(d...)
+	if !ok {
+		return
+	}
+	for _, l := range []struct {
+		prior types.List
+		got   *types.List
+	}{
+		{p.NetworkIDs, &m.NetworkIDs},
+		{p.ClientMACs, &m.ClientMACs},
+		{p.IPs, &m.IPs},
+		{p.WebDomains, &m.WebDomains},
+		{p.Regions, &m.Regions},
+	} {
+		if !l.prior.IsUnknown() && len(l.prior.Elements()) == 0 && len(l.got.Elements()) == 0 {
+			*l.got = l.prior
+		}
+	}
+}
+
 func firewallPolicyToModel(
 	ctx context.Context,
 	fp *unifi.FirewallPolicy,
@@ -1695,6 +1809,7 @@ func firewallPolicyToModel(
 
 	if fp.Source != nil {
 		srcModel := apiSourceToEndpointModel(ctx, fp.Source, &diags)
+		keepEmptyEndpointLists(ctx, model.Source, &srcModel, &diags)
 		srcObj, d := types.ObjectValueFrom(
 			ctx,
 			firewallPolicyEndpointModel{}.AttributeTypes(),
@@ -1706,6 +1821,7 @@ func firewallPolicyToModel(
 
 	if fp.Destination != nil {
 		dstModel := apiDestinationToEndpointModel(ctx, fp.Destination, &diags)
+		keepEmptyEndpointLists(ctx, model.Destination, &dstModel, &diags)
 		dstObj, d := types.ObjectValueFrom(
 			ctx,
 			firewallPolicyEndpointModel{}.AttributeTypes(),

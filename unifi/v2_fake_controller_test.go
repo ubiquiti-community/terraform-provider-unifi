@@ -27,6 +27,10 @@ type v2FakeController struct {
 	fail map[string]bool
 	// bodies records the last request body per method.
 	bodies map[string]map[string]any
+	// onPut, when set, edits a PUT body before it is stored and answered, as a
+	// controller that writes keys of its own. bodies keeps what was sent. When
+	// it returns false, the PUT answers HTTP 400 and stores nothing.
+	onPut func(body map[string]any) bool
 }
 
 // v2NestedCollections are the collections whose path has more than one
@@ -120,6 +124,14 @@ func (f *v2FakeController) serve(t *testing.T) http.HandlerFunc {
 				body["_id"] = id
 				if idx, ok := it["index"]; ok {
 					body["index"] = idx
+				}
+				if f.onPut != nil {
+					sent, _ := json.Marshal(body)
+					f.bodies[r.Method] = decodeJSONObject(t, string(sent))
+					if !f.onPut(body) {
+						http.Error(w, `{"code":"api.err.Invalid"}`, http.StatusBadRequest)
+						return
+					}
 				}
 				f.items[coll][i] = body
 				_ = json.NewEncoder(w).Encode(body)
