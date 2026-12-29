@@ -1671,8 +1671,11 @@ func TestFirewallPolicyMatchingTargetType(t *testing.T) {
 		{"IP", "SPECIFIC", "", "SPECIFIC"}, // already correct
 		{"IP", "OBJECT", "", "OBJECT"},     // controller-assigned object/group preserved
 		{"NETWORK", "", "", "SPECIFIC"},
-		{"ANY", "", "", ""}, // ANY source untouched
-		{"ANY", "ANY", "", "ANY"},
+		{"ANY", "", "", ""},       // ANY source untouched
+		{"ANY", "ANY", "", "ANY"}, // stored by an older controller (#223)
+		// Network 11 stores no type for ANY; a stale one is dropped (#840).
+		{"ANY", "OBJECT", "", ""},
+		{"ANY", "SPECIFIC", "", ""},
 		// ip_group_id set (#316): the group reference requires OBJECT. On create
 		// the type is empty; on an update from literal ips a stale
 		// ""/"ANY"/"SPECIFIC" may ride along — all must derive OBJECT.
