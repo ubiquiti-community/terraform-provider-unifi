@@ -1,0 +1,3 @@
+kind: fix
+body: '**`unifi_wlan`: changing `wlan_bands` no longer fails with "inconsistent result after apply" on `wlan_band`.** When `wlan_band` is not configured, the plan now shows the value the update derives from `wlan_bands` (`both`, `2g` or `5g`), or `(known after apply)` when it cannot be derived, instead of keeping the prior value (from #841 by @retienne)'
+time: 2026-12-30T12:00:00Z
