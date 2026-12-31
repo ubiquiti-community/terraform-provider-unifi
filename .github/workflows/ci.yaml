@@ -74,7 +74,7 @@ jobs:
           go-version-file: "go.mod"
           cache: true
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@cc093231b8ee9ab1ca0dcfd8cd421bed99bc4d2d # v10
         with:
           version: latest
           # The action tracks golangci-lint `latest`, so new checks can appear
