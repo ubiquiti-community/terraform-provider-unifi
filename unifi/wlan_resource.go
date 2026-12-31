@@ -1254,9 +1254,82 @@ func (r *wlanFrameworkResource) ModifyPlan(
 		return
 	}
 
-	if changed || radiusChanged || groupsChanged || apGroupChanged {
+	bandChanged, d := planWLANBand(ctx, req, &plan)
+	resp.Diagnostics.Append(d...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if changed || radiusChanged || groupsChanged || apGroupChanged || bandChanged {
 		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 	}
+}
+
+// planWLANBand re-plans the legacy wlan_band when wlan_bands changes on update
+// and the configuration leaves wlan_band unset. UseStateForUnknown carries the
+// prior wlan_band, but the update derives a new one from wlan_bands (see
+// wlanBandFromBands), so the apply would fail the consistency check (#841).
+// The derived value is planned when there is one; otherwise (wlan_bands
+// unknown, or no 2g/5g band) wlan_band is planned unknown. Creates and
+// unchanged wlan_bands are left alone. Returns true when plan changed.
+func planWLANBand(
+	ctx context.Context,
+	req resource.ModifyPlanRequest,
+	plan *wlanFrameworkResourceModel,
+) (bool, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	if req.State.Raw.IsNull() {
+		return false, diags
+	}
+
+	var configBand types.String
+	var stateBands types.Set
+	diags.Append(req.Config.GetAttribute(ctx, path.Root("wlan_band"), &configBand)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("wlan_bands"), &stateBands)...)
+	if diags.HasError() || !configBand.IsNull() || plan.WLANBands.IsNull() ||
+		plan.WLANBands.Equal(stateBands) {
+		return false, diags
+	}
+
+	planned := types.StringUnknown()
+	if !plan.WLANBands.IsUnknown() {
+		var bands []string
+		diags.Append(plan.WLANBands.ElementsAs(ctx, &bands, false)...)
+		if diags.HasError() {
+			return false, diags
+		}
+		if band := wlanBandFromBands(bands); band != "" {
+			planned = types.StringValue(band)
+		}
+	}
+	if plan.WLANBand.Equal(planned) {
+		return false, diags
+	}
+	plan.WLANBand = planned
+	return true, diags
+}
+
+// wlanBandFromBands derives the legacy wlan_band from wlan_bands: "both" for
+// 2g and 5g, "2g" or "5g" for one of them, and "" when neither is present.
+func wlanBandFromBands(bands []string) string {
+	var contains2g, contains5g bool
+	for _, band := range bands {
+		switch band {
+		case "2g":
+			contains2g = true
+		case "5g":
+			contains5g = true
+		}
+	}
+	switch {
+	case contains2g && contains5g:
+		return "both"
+	case contains2g:
+		return "2g"
+	case contains5g:
+		return "5g"
+	}
+	return ""
 }
 
 // planApGroupDefault gives ap_group its create-time shape (mode `all`, no ids,
@@ -2152,8 +2225,6 @@ func (r *wlanFrameworkResource) planToWLAN(
 
 	// Handle WLAN bands
 	if !plan.WLANBands.IsNull() && !plan.WLANBands.IsUnknown() {
-		var contains2g, contains5g bool
-
 		var wlanBandsList []types.String
 		diags.Append(plan.WLANBands.ElementsAs(ctx, &wlanBandsList, false)...)
 		if diags.HasError() {
@@ -2161,22 +2232,9 @@ func (r *wlanFrameworkResource) planToWLAN(
 		}
 
 		for _, band := range wlanBandsList {
-			switch band.ValueString() {
-			case "2g":
-				contains2g = true
-			case "5g":
-				contains5g = true
-			}
 			wlan.WLANBands = append(wlan.WLANBands, band.ValueString())
 		}
-
-		if contains2g && contains5g {
-			wlan.WLANBand = "both"
-		} else if contains2g {
-			wlan.WLANBand = "2g"
-		} else if contains5g {
-			wlan.WLANBand = "5g"
-		}
+		wlan.WLANBand = wlanBandFromBands(wlan.WLANBands)
 	}
 
 	// Handle schedule
